@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { X, Play, Plus, Check, ThumbsUp, Calendar, Clock, Globe } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { resolveMediaUrl } from '../api/client';
 
 export function getMatchPercentage(movie) {
   if (!movie?._id) return 92;
@@ -62,7 +63,7 @@ export default function MovieDetailModal({ movie, onClose }) {
         {/* Backdrop Image */}
         <div className="relative h-64 sm:h-80">
           <img
-            src={movie.posterPath}
+            src={resolveMediaUrl(movie.posterPath)}
             alt={movie.title}
             className="w-full h-full object-cover"
           />

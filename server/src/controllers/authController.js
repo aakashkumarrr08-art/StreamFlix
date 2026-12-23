@@ -31,10 +31,12 @@ function formatUser(user) {
 function sendAuthResponse(res, statusCode, user) {
   const token = signToken(user);
 
+  const isProd = process.env.NODE_ENV === 'production';
+
   res.cookie('token', token, {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
   });
 
@@ -140,10 +142,11 @@ export async function loginAdmin(req, res) {
 }
 
 export function logoutUser(req, res) {
+  const isProd = process.env.NODE_ENV === 'production';
   res.clearCookie('token', {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
   });
   return res.status(200).json({ message: 'Signed out successfully.' });
 }

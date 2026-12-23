@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { Pencil, Trash2, Play, Star, Eye, Film, Globe, Tags, X } from 'lucide-react';
+import { resolveMediaUrl } from '../../api/client';
 
 const DEFAULT_LANGUAGES = [
   'Hindi',
@@ -218,7 +219,7 @@ export default function MovieTable({ movies, loading, onEdit, onDelete }) {
                   <td className="py-3.5 px-5">
                     <div className="flex items-center gap-3.5">
                       <img
-                        src={movie.posterPath}
+                        src={resolveMediaUrl(movie.posterPath)}
                         alt={movie.title}
                         className="w-11 h-16 object-cover rounded border border-white/15 shrink-0 bg-neutral-900"
                       />

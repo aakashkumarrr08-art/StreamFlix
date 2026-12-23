@@ -14,6 +14,7 @@ import {
   Play,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { resolveMediaUrl } from '../api/client';
 
 const NAV_TABS = [
   { id: 'home', label: 'Home' },
@@ -348,7 +349,7 @@ export default function Navbar({
                         className="w-full p-3 flex items-center gap-3 hover:bg-white/5 transition text-left cursor-pointer"
                       >
                         <img
-                          src={m.posterPath}
+                          src={resolveMediaUrl(m.posterPath)}
                           alt={m.title}
                           className="w-16 h-10 object-cover rounded shrink-0 bg-neutral-900"
                         />

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { resolveMediaUrl } from '../api/client';
 import {
   Play,
   Pause,
@@ -490,9 +491,11 @@ export default function CustomVideoPlayer({
 
   const streamUrl =
     movie?._id && currentQuality
-      ? `/api/movies/${movie._id}/stream/${currentQuality}${
-          token ? `?token=${encodeURIComponent(token)}` : ''
-        }`
+      ? resolveMediaUrl(
+          `/api/movies/${movie._id}/stream/${currentQuality}${
+            token ? `?token=${encodeURIComponent(token)}` : ''
+          }`
+        )
       : '';
 
   const playedPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
@@ -514,7 +517,7 @@ export default function CustomVideoPlayer({
       <video
         ref={videoRef}
         src={streamUrl}
-        poster={movie?.posterPath}
+        poster={resolveMediaUrl(movie?.posterPath)}
         playsInline
         preload="metadata"
         onClick={togglePlay}

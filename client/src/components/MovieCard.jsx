@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { Play, Plus, Check, ThumbsUp, ChevronDown } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { resolveMediaUrl } from '../api/client';
 import { getMatchPercentage } from './MovieDetailModal';
 
 function Top10RankNumber({ rank }) {
@@ -184,7 +185,7 @@ export default function MovieCard({
           }`}
         >
           <img
-            src={movie.posterPath}
+            src={resolveMediaUrl(movie.posterPath)}
             alt={movie.title}
             loading="lazy"
             className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
@@ -262,7 +263,7 @@ export default function MovieCard({
               className="relative aspect-video w-full cursor-pointer overflow-hidden bg-black"
             >
               <img
-                src={movie.posterPath}
+                src={resolveMediaUrl(movie.posterPath)}
                 alt={movie.title}
                 className="w-full h-full object-cover"
               />

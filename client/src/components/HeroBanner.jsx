@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { Play, Info, Film, Shield } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { resolveMediaUrl } from '../api/client';
 
 export default function HeroBanner({ movie, onMoreInfo }) {
   const navigate = useNavigate();
@@ -60,7 +61,7 @@ export default function HeroBanner({ movie, onMoreInfo }) {
       {/* Full-Bleed Backdrop */}
       <div className="absolute inset-0">
         <img
-          src={movie.posterPath}
+          src={resolveMediaUrl(movie.posterPath)}
           alt={movie.title}
           className="w-full h-full object-cover object-center scale-[1.03] filter brightness-[0.82]"
         />

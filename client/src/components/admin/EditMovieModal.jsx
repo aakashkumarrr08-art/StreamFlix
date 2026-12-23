@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { X, Save, AlertCircle, Star, Film, ImagePlus } from 'lucide-react';
-import api from '../../api/client';
+import api, { resolveMediaUrl } from '../../api/client';
 
 const PRESET_LANGUAGES = [
   'Hindi',
@@ -321,7 +321,7 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
             </label>
             <div className="flex items-center gap-4">
               <img
-                src={movie.posterPath}
+                src={resolveMediaUrl(movie.posterPath)}
                 alt={movie.title}
                 className="w-14 h-20 object-cover rounded border border-white/15"
               />
