@@ -1,0 +1,17 @@
+{
+  "name": "netflix-style-streaming-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Full-stack Netflix-style movie streaming web application with MongoDB, Express, React, Tailwind CSS, and a custom 7x HTML5 video player.",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev": "concurrently -n API,WEB -c red,cyan \"npm run dev:server\" \"npm run dev:client\"",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
