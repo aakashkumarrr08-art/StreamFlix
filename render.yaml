@@ -3,6 +3,7 @@ services:
   - type: web
     name: streamflix-api
     runtime: node
+    plan: free
     rootDir: server
     buildCommand: npm install
     startCommand: npm start
