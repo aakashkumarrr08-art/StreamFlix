@@ -2,10 +2,17 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import Movie from '../models/Movie.js';
 import { VIDEOS_DIR, ensureUploadDirectories } from '../config/paths.js';
 import { resolveUploadFilePath, deleteFileSafe } from './fileHelpers.js';
+import {
+  isRemoteUrl,
+  hasRealR2Credentials,
+  downloadR2ObjectToFile,
+  uploadFileToR2FromDisk,
+} from './r2Storage.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -13,41 +20,21 @@ const BROWSER_SAFE_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac
 
 const QUALITY_PROFILES = {
   '720p': {
-    maxWidth: 1280,
-    maxHeight: 720,
-    videoBitrate: '2200k',
+    height: 720,
     crf: '23',
-    maxrate: '2500k',
-    bufsize: '5000k',
     audioBitrate: '128k',
   },
   '480p': {
-    maxWidth: 854,
-    maxHeight: 480,
-    videoBitrate: '1000k',
+    height: 480,
     crf: '24',
-    maxrate: '1200k',
-    bufsize: '2400k',
     audioBitrate: '96k',
   },
 };
 
 const activeTranscodeJobs = new Map();
-let cachedHasVideoToolbox = null;
 
 export function isMovieTranscoding(movieId) {
   return activeTranscodeJobs.has(String(movieId));
-}
-
-async function hasVideoToolboxEncoder() {
-  if (cachedHasVideoToolbox !== null) return cachedHasVideoToolbox;
-  try {
-    const { stdout } = await execFileAsync('ffmpeg', ['-hide_banner', '-encoders']);
-    cachedHasVideoToolbox = stdout.includes('h264_videotoolbox');
-  } catch {
-    cachedHasVideoToolbox = false;
-  }
-  return cachedHasVideoToolbox;
 }
 
 export async function probeMediaStreams(filePath) {
@@ -133,7 +120,7 @@ export async function ensureBrowserCompatibleVideo(absFilePath, storedPath) {
   }
 }
 
-function buildOutputVideoTarget(quality) {
+function buildLocalOutputVideoTarget(quality) {
   ensureUploadDirectories();
   const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   const filename = `video${quality}-${uniqueSuffix}.mp4`;
@@ -143,45 +130,93 @@ function buildOutputVideoTarget(quality) {
   };
 }
 
-function buildVideoCodecArgs(profile, useVideoToolbox) {
-  if (useVideoToolbox) {
-    return ['-c:v', 'h264_videotoolbox', '-b:v', profile.videoBitrate, '-pix_fmt', 'yuv420p'];
+function buildRemoteBaseFilename(movieTitle, quality) {
+  const slug = String(movieTitle || 'movie')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return `${slug || 'movie'}-${quality}.mp4`;
+}
+
+export function buildVariantFfmpegArgs({ inputPath, outputPath, quality, hasAudio = true }) {
+  const profile = QUALITY_PROFILES[quality];
+  if (!profile) {
+    throw new Error(`Unsupported target quality: ${quality}`);
   }
-  return [
+
+  const args = ['-y', '-nostats', '-loglevel', 'error', '-i', inputPath, '-map', '0:v:0'];
+
+  if (hasAudio) {
+    args.push('-map', '0:a:0');
+  }
+
+  args.push(
+    '-vf',
+    `scale=-2:${profile.height}`,
     '-c:v',
     'libx264',
     '-preset',
-    'veryfast',
+    'fast',
     '-crf',
     profile.crf,
-    '-maxrate',
-    profile.maxrate,
-    '-bufsize',
-    profile.bufsize,
     '-pix_fmt',
     'yuv420p',
-  ];
-}
+    '-disposition:v:0',
+    'default'
+  );
 
-function buildAudioArgs(audioStream, audioBitrate) {
-  if (!audioStream) return [];
-  const codec = (audioStream.codec_name || '').toLowerCase();
-  const channels = Number(audioStream.channels) || 2;
-  if (codec === 'aac' && channels <= 2) {
-    // Source already has browser-safe stereo/mono AAC; copy directly when bitrate matches,
-    // or copy cleanly to maximize transcode speed
-    return ['-c:a', 'copy'];
+  if (hasAudio) {
+    args.push(
+      '-c:a',
+      'aac',
+      '-profile:a',
+      'aac_low',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-b:a',
+      profile.audioBitrate,
+      '-af',
+      'aresample=async=1',
+      '-disposition:a:0',
+      'default'
+    );
   }
-  return ['-c:a', 'aac', '-ac', '2', '-b:a', audioBitrate];
+
+  args.push(
+    '-map_chapters',
+    '-1',
+    '-map_metadata',
+    '-1',
+    '-sn',
+    '-dn',
+    '-movflags',
+    '+faststart',
+    outputPath
+  );
+
+  return args;
 }
 
-function buildScaleFilter(profile) {
-  return `scale=w=${profile.maxWidth}:h=${profile.maxHeight}:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2`;
+function getSourceExtension(sourceStoredPath) {
+  try {
+    const clean = isRemoteUrl(sourceStoredPath)
+      ? new URL(sourceStoredPath).pathname
+      : sourceStoredPath;
+    const ext = path.extname(clean).toLowerCase();
+    return ext && /^\.[a-z0-9]{2,6}$/.test(ext) ? ext : '.mp4';
+  } catch {
+    return '.mp4';
+  }
 }
 
 /**
- * Generates missing lower-resolution H.264 + AAC MP4 variants (720p and/or 480p)
- * from the highest available uploaded quality (1080p or 720p) and saves them in MongoDB.
+ * Generates missing lower-resolution Chrome-compatible H.264 + AAC-LC 48kHz stereo MP4
+ * variants (720p and/or 480p) from the highest available uploaded quality (1080p or 720p).
+ * Supports both Cloudflare R2 remote URLs (downloading to temp, transcoding, uploading back
+ * to R2, then deleting temp files) and local `/uploads/videos` files.
  */
 export async function generateLowerQualityVariants(movieId) {
   const key = String(movieId);
@@ -190,7 +225,8 @@ export async function generateLowerQualityVariants(movieId) {
   }
 
   const jobPromise = (async () => {
-    const generatedOutputs = [];
+    const localCleanupPaths = [];
+    let tempWorkDir = null;
 
     try {
       const movie = await Movie.findById(key).lean();
@@ -212,100 +248,119 @@ export async function generateLowerQualityVariants(movieId) {
         return movie.videoQualities;
       }
 
-      const sourceAbsPath = resolveUploadFilePath(sourceStoredPath);
-      if (!sourceAbsPath || !fs.existsSync(sourceAbsPath)) {
-        console.warn(`Transcode skipped: source video missing for movie ${key}`);
-        return movie.videoQualities;
+      const isRemoteSource = isRemoteUrl(sourceStoredPath);
+      let sourceAbsPath = null;
+
+      if (isRemoteSource) {
+        if (!hasRealR2Credentials()) {
+          console.warn(
+            `Transcode skipped for "${movie.title}" (${key}): remote R2 source requires real R2 credentials.`
+          );
+          return movie.videoQualities;
+        }
+
+        tempWorkDir = path.join(
+          os.tmpdir(),
+          'streamflix-transcode',
+          `${key}-${crypto.randomBytes(4).toString('hex')}`
+        );
+        const sourceExt = getSourceExtension(sourceStoredPath);
+        sourceAbsPath = path.join(tempWorkDir, `source-input${sourceExt}`);
+
+        console.log(
+          `Downloading source video from R2 for "${movie.title}" (${key}) to temp workspace...`
+        );
+        await downloadR2ObjectToFile(sourceStoredPath, sourceAbsPath);
+      } else {
+        sourceAbsPath = resolveUploadFilePath(sourceStoredPath);
+        if (!sourceAbsPath || !fs.existsSync(sourceAbsPath)) {
+          console.warn(`Transcode skipped: local source video missing for movie ${key}`);
+          return movie.videoQualities;
+        }
       }
 
       const streams = await probeMediaStreams(sourceAbsPath);
       const videoStream = streams.find((s) => s.codec_type === 'video');
-      const audioStream = streams.find((s) => s.codec_type === 'audio');
+      const hasAudio = streams.some((s) => s.codec_type === 'audio');
 
       if (!videoStream) {
+        console.warn(`Transcode skipped: no video stream found for movie ${key}`);
         return movie.videoQualities;
       }
 
-      const useVideoToolbox = await hasVideoToolboxEncoder();
-      const targets = {};
-      for (const q of missingTargets) {
-        targets[q] = buildOutputVideoTarget(q);
-        generatedOutputs.push(targets[q].storedPath);
-      }
-
-      const ffmpegArgs = ['-y', '-nostats', '-loglevel', 'error', '-i', sourceAbsPath];
-
-      if (missingTargets.length === 2) {
-        // Single-decode dual output for 720p and 480p simultaneously
-        const p720 = QUALITY_PROFILES['720p'];
-        const p480 = QUALITY_PROFILES['480p'];
-        ffmpegArgs.push(
-          '-filter_complex',
-          `[0:v:0]split=2[v720][v480];[v720]${buildScaleFilter(p720)}[out720];[v480]${buildScaleFilter(p480)}[out480]`
-        );
-
-        for (const [q, label] of [
-          ['720p', '[out720]'],
-          ['480p', '[out480]'],
-        ]) {
-          const profile = QUALITY_PROFILES[q];
-          ffmpegArgs.push('-map', label);
-          if (audioStream) ffmpegArgs.push('-map', '0:a:0');
-          ffmpegArgs.push(
-            ...buildVideoCodecArgs(profile, useVideoToolbox),
-            ...buildAudioArgs(audioStream, profile.audioBitrate),
-            '-sn',
-            '-dn',
-            '-movflags',
-            '+faststart',
-            targets[q].absPath
-          );
-        }
-      } else {
-        const q = missingTargets[0];
-        const profile = QUALITY_PROFILES[q];
-        ffmpegArgs.push('-map', '0:v:0');
-        if (audioStream) ffmpegArgs.push('-map', '0:a:0');
-        ffmpegArgs.push(
-          '-vf',
-          buildScaleFilter(profile),
-          ...buildVideoCodecArgs(profile, useVideoToolbox),
-          ...buildAudioArgs(audioStream, profile.audioBitrate),
-          '-sn',
-          '-dn',
-          '-movflags',
-          '+faststart',
-          targets[q].absPath
-        );
-      }
-
       console.log(
-        `Starting FFmpeg transcoding (${missingTargets.join(', ')}) for "${movie.title}" (${key})...`
+        `Starting background FFmpeg transcoding (${missingTargets.join(', ')}) for "${movie.title}" (${key})...`
       );
-      await execFileAsync('ffmpeg', ffmpegArgs, {
-        maxBuffer: 10 * 1024 * 1024,
-      });
 
-      // Verify movie still exists before writing paths to MongoDB
-      const currentMovie = await Movie.findById(key);
-      if (!currentMovie) {
-        await Promise.all(generatedOutputs.map((p) => deleteFileSafe(p)));
-        return null;
-      }
-
-      const updateFields = {};
-      for (const q of missingTargets) {
-        if (!currentMovie.videoQualities?.[q] && fs.existsSync(targets[q].absPath)) {
-          updateFields[`videoQualities.${q}`] = targets[q].storedPath;
-        } else {
-          await deleteFileSafe(targets[q].storedPath);
+      for (const quality of missingTargets) {
+        // Re-check movie before expending CPU on next variant
+        const latestBeforeTranscode = await Movie.findById(key).lean();
+        if (!latestBeforeTranscode) {
+          console.log(`Movie ${key} deleted; aborting remaining transcode jobs.`);
+          return null;
         }
-      }
+        if (latestBeforeTranscode.videoQualities?.[quality]) {
+          continue;
+        }
 
-      if (Object.keys(updateFields).length > 0) {
-        await Movie.updateOne({ _id: key }, { $set: updateFields });
+        const localTarget = isRemoteSource
+          ? {
+              absPath: path.join(tempWorkDir, `transcoded-${quality}.mp4`),
+              storedPath: null,
+            }
+          : buildLocalOutputVideoTarget(quality);
+
+        if (!isRemoteSource) {
+          localCleanupPaths.push(localTarget.storedPath);
+        }
+
+        const ffmpegArgs = buildVariantFfmpegArgs({
+          inputPath: sourceAbsPath,
+          outputPath: localTarget.absPath,
+          quality,
+          hasAudio,
+        });
+
+        await execFileAsync('ffmpeg', ffmpegArgs, {
+          maxBuffer: 10 * 1024 * 1024,
+        });
+
+        const currentMovie = await Movie.findById(key).lean();
+        if (!currentMovie) {
+          await fs.promises.unlink(localTarget.absPath).catch(() => {});
+          return null;
+        }
+
+        if (currentMovie.videoQualities?.[quality]) {
+          await fs.promises.unlink(localTarget.absPath).catch(() => {});
+          continue;
+        }
+
+        let finalUrlOrPath = localTarget.storedPath;
+        if (isRemoteSource) {
+          const uploaded = await uploadFileToR2FromDisk({
+            absPath: localTarget.absPath,
+            filename: buildRemoteBaseFilename(movie.title, quality),
+            folder: 'videos',
+            contentType: 'video/mp4',
+          });
+          finalUrlOrPath = uploaded.publicUrl;
+          // Free disk space as soon as upload succeeds
+          await fs.promises.unlink(localTarget.absPath).catch(() => {});
+        } else {
+          // Persisted to DB below, remove from rollback list once saved
+          const idx = localCleanupPaths.indexOf(localTarget.storedPath);
+          if (idx !== -1) localCleanupPaths.splice(idx, 1);
+        }
+
+        await Movie.updateOne(
+          { _id: key },
+          { $set: { [`videoQualities.${quality}`]: finalUrlOrPath } }
+        );
         console.log(
-          `Completed FFmpeg transcoding (${Object.keys(updateFields).join(', ')}) for "${movie.title}"`
+          `Completed & saved ${quality} stream for "${movie.title}" (${key})${
+            isRemoteSource ? ' to Cloudflare R2' : ''
+          }.`
         );
       }
 
@@ -313,9 +368,14 @@ export async function generateLowerQualityVariants(movieId) {
       return updated?.videoQualities || movie.videoQualities;
     } catch (err) {
       console.error(`Transcoding failed for movie ${key}:`, err.message);
-      await Promise.all(generatedOutputs.map((p) => deleteFileSafe(p)));
+      await Promise.all(localCleanupPaths.map((p) => deleteFileSafe(p)));
       return null;
     } finally {
+      if (tempWorkDir) {
+        await fs.promises.rm(tempWorkDir, { recursive: true, force: true }).catch((rmErr) => {
+          console.warn(`Failed to clean temp dir ${tempWorkDir}:`, rmErr.message);
+        });
+      }
       activeTranscodeJobs.delete(key);
     }
   })();

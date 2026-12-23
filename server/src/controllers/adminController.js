@@ -7,7 +7,7 @@ import {
   queueLowerQualityTranscoding,
   isMovieTranscoding,
 } from '../utils/mediaProcessor.js';
-import { isRemoteUrl } from '../utils/r2Storage.js';
+import { isRemoteUrl, hasRealR2Credentials } from '../utils/r2Storage.js';
 
 const QUALITY_FIELD_MAP = {
   '480p': 'video480p',
@@ -49,6 +49,23 @@ function parseBoolean(value) {
     return ['true', '1', 'yes', 'on'].includes(value.trim().toLowerCase());
   }
   return Boolean(value);
+}
+
+function canTranscodeMissingVariants(videoQualities) {
+  const qualities = videoQualities || {};
+  let sourcePath = null;
+  let needsVariants = false;
+
+  if (qualities['1080p']) {
+    sourcePath = qualities['1080p'];
+    needsVariants = !qualities['720p'] || !qualities['480p'];
+  } else if (qualities['720p']) {
+    sourcePath = qualities['720p'];
+    needsVariants = !qualities['480p'];
+  }
+
+  if (!sourcePath || !needsVariants) return false;
+  return isRemoteUrl(sourcePath) ? hasRealR2Credentials() : true;
 }
 
 function serializeAdminMovie(movie) {
@@ -211,11 +228,9 @@ export async function createMovie(req, res) {
     }
 
     // Ensure locally uploaded video files use browser-compatible MP4 container & AAC audio
-    let hasLocalVideoUpload = false;
     for (const [quality, fieldName] of Object.entries(QUALITY_FIELD_MAP)) {
       const uploadedFile = files[fieldName]?.[0];
       if (uploadedFile && videoQualities[quality]) {
-        hasLocalVideoUpload = true;
         videoQualities[quality] = await ensureBrowserCompatibleVideo(
           uploadedFile.path,
           videoQualities[quality]
@@ -245,18 +260,14 @@ export async function createMovie(req, res) {
       uploadedBy: req.user._id,
     });
 
-    const missingLower =
-      hasLocalVideoUpload &&
-      ((movie.videoQualities?.['1080p'] &&
-        (!movie.videoQualities?.['720p'] || !movie.videoQualities?.['480p'])) ||
-        (movie.videoQualities?.['720p'] && !movie.videoQualities?.['480p']));
+    const shouldTranscode = canTranscodeMissingVariants(movie.videoQualities);
 
-    if (missingLower) {
+    if (shouldTranscode) {
       queueLowerQualityTranscoding(movie._id);
     }
 
     return res.status(201).json({
-      message: missingLower
+      message: shouldTranscode
         ? 'Movie uploaded! Generating lower-resolution streams (720p/480p) in the background.'
         : 'Movie uploaded successfully.',
       movie: serializeAdminMovie(movie),
@@ -390,6 +401,7 @@ export async function updateMovie(req, res) {
 
     const bodyQualities = parseVideoQualitiesBody(req.body);
 
+    let updatedHigherQualitySource = false;
     for (const [quality, fieldName] of Object.entries(QUALITY_FIELD_MAP)) {
       const uploadedFile = files[fieldName]?.[0];
       const bodyQualityUrl = bodyQualities[quality];
@@ -398,11 +410,17 @@ export async function updateMovie(req, res) {
           filesToDeleteAfterSave.push(nextQualities[quality]);
         }
         nextQualities[quality] = `/uploads/videos/${uploadedFile.filename}`;
+        if (quality === '1080p' || quality === '720p') {
+          updatedHigherQualitySource = true;
+        }
       } else if (bodyQualityUrl && bodyQualityUrl !== nextQualities[quality]) {
         if (nextQualities[quality]) {
           filesToDeleteAfterSave.push(nextQualities[quality]);
         }
         nextQualities[quality] = bodyQualityUrl;
+        if (quality === '1080p' || quality === '720p') {
+          updatedHigherQualitySource = true;
+        }
       }
     }
 
@@ -414,11 +432,9 @@ export async function updateMovie(req, res) {
     }
 
     // Ensure newly uploaded local video files use browser-compatible MP4 container & AAC audio
-    let hasLocalVideoUpdate = false;
     for (const [quality, fieldName] of Object.entries(QUALITY_FIELD_MAP)) {
       const uploadedFile = files[fieldName]?.[0];
       if (uploadedFile && nextQualities[quality] && !isRemoteUrl(nextQualities[quality])) {
-        hasLocalVideoUpdate = true;
         nextQualities[quality] = await ensureBrowserCompatibleVideo(
           uploadedFile.path,
           nextQualities[quality]
@@ -442,20 +458,15 @@ export async function updateMovie(req, res) {
     await movie.save();
     await Promise.all(filesToDeleteAfterSave.map((p) => deleteFileSafe(p)));
 
-    const uploadedHigherQuality =
-      hasLocalVideoUpdate && Boolean(files.video1080p?.[0] || files.video720p?.[0]);
-    const missingLowerAfterUpdate =
-      uploadedHigherQuality &&
-      ((movie.videoQualities?.['1080p'] &&
-        (!movie.videoQualities?.['720p'] || !movie.videoQualities?.['480p'])) ||
-        (movie.videoQualities?.['720p'] && !movie.videoQualities?.['480p']));
+    const shouldTranscodeAfterUpdate =
+      updatedHigherQualitySource && canTranscodeMissingVariants(movie.videoQualities);
 
-    if (missingLowerAfterUpdate) {
+    if (shouldTranscodeAfterUpdate) {
       queueLowerQualityTranscoding(movie._id);
     }
 
     return res.status(200).json({
-      message: missingLowerAfterUpdate
+      message: shouldTranscodeAfterUpdate
         ? 'Movie updated! Generating lower-resolution streams (720p/480p) in the background.'
         : 'Movie updated successfully.',
       movie: serializeAdminMovie(movie),

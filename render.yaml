@@ -1,12 +1,12 @@
 services:
-  # 1. Backend API & Streaming Service (Node.js + Express + MongoDB)
+  # 1. Backend API & Streaming Service (Node.js + Express + MongoDB + FFmpeg)
   - type: web
     name: streamflix-api
-    runtime: node
+    runtime: docker
     plan: free
     rootDir: server
-    buildCommand: npm install
-    startCommand: npm start
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
