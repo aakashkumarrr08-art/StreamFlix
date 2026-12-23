@@ -3,6 +3,7 @@ import Movie from '../models/Movie.js';
 import User from '../models/User.js';
 import { resolveUploadFilePath, streamVideoWithRange } from '../utils/fileHelpers.js';
 import { isMovieTranscoding } from '../utils/mediaProcessor.js';
+import { isRemoteUrl } from '../utils/r2Storage.js';
 
 const VALID_QUALITIES = ['480p', '720p', '1080p'];
 
@@ -164,6 +165,10 @@ export async function streamMovieQuality(req, res) {
     const storedPath = movie.videoQualities?.[quality];
     if (!storedPath) {
       return res.status(404).json({ message: `${quality} stream is not available for this movie.` });
+    }
+
+    if (isRemoteUrl(storedPath)) {
+      return res.redirect(302, storedPath);
     }
 
     const absPath = resolveUploadFilePath(storedPath);

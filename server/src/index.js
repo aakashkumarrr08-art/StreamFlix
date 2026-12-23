@@ -11,6 +11,7 @@ import { POSTERS_DIR, VIDEOS_DIR, ensureUploadDirectories } from './config/paths
 import authRoutes from './routes/authRoutes.js';
 import movieRoutes from './routes/movieRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
+import uploadRoutes from './routes/uploadRoutes.js';
 import { protect } from './middleware/auth.js';
 import { streamVideoWithRange } from './utils/fileHelpers.js';
 
@@ -77,6 +78,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/movies', movieRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/upload-url', uploadRoutes);
 
 // Global error handler (including Multer upload errors)
 app.use((err, req, res, next) => {

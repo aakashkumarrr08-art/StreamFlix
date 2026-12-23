@@ -7,6 +7,7 @@ import {
   queueLowerQualityTranscoding,
   isMovieTranscoding,
 } from '../utils/mediaProcessor.js';
+import { isRemoteUrl } from '../utils/r2Storage.js';
 
 const QUALITY_FIELD_MAP = {
   '480p': 'video480p',
@@ -113,6 +114,27 @@ export async function getAllMoviesAdmin(req, res) {
   }
 }
 
+function parseVideoQualitiesBody(body) {
+  let raw = body?.videoQualities;
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = {};
+    }
+  }
+  const obj = raw && typeof raw === 'object' ? raw : {};
+  const pickUrl = (q, altField) => {
+    const candidate = obj[q] ?? body?.[altField];
+    return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null;
+  };
+  return {
+    '480p': pickUrl('480p', 'videoUrl480p'),
+    '720p': pickUrl('720p', 'videoUrl720p'),
+    '1080p': pickUrl('1080p', 'videoUrl1080p'),
+  };
+}
+
 export async function createMovie(req, res) {
   try {
     const {
@@ -126,6 +148,8 @@ export async function createMovie(req, res) {
       categoryType,
       languages,
       maturityRating,
+      posterUrl,
+      posterPath: bodyPosterPath,
     } = req.body;
     const files = req.files || {};
 
@@ -154,15 +178,28 @@ export async function createMovie(req, res) {
     }
 
     const posterFile = files.poster?.[0];
-    if (!posterFile) {
+    const resolvedPosterPath = posterFile
+      ? `/uploads/posters/${posterFile.filename}`
+      : typeof (posterUrl || bodyPosterPath) === 'string' && (posterUrl || bodyPosterPath).trim()
+      ? (posterUrl || bodyPosterPath).trim()
+      : null;
+
+    if (!resolvedPosterPath) {
       await cleanupMulterFiles(files);
       return res.status(400).json({ message: 'Poster/thumbnail image is required.' });
     }
 
+    const bodyQualities = parseVideoQualitiesBody(req.body);
     const videoQualities = {
-      '480p': files.video480p?.[0] ? `/uploads/videos/${files.video480p[0].filename}` : null,
-      '720p': files.video720p?.[0] ? `/uploads/videos/${files.video720p[0].filename}` : null,
-      '1080p': files.video1080p?.[0] ? `/uploads/videos/${files.video1080p[0].filename}` : null,
+      '480p': files.video480p?.[0]
+        ? `/uploads/videos/${files.video480p[0].filename}`
+        : bodyQualities['480p'],
+      '720p': files.video720p?.[0]
+        ? `/uploads/videos/${files.video720p[0].filename}`
+        : bodyQualities['720p'],
+      '1080p': files.video1080p?.[0]
+        ? `/uploads/videos/${files.video1080p[0].filename}`
+        : bodyQualities['1080p'],
     };
 
     const hasAnyVideo = Object.values(videoQualities).some(Boolean);
@@ -173,10 +210,12 @@ export async function createMovie(req, res) {
       });
     }
 
-    // Ensure uploaded video files use browser-compatible MP4 container & AAC audio
+    // Ensure locally uploaded video files use browser-compatible MP4 container & AAC audio
+    let hasLocalVideoUpload = false;
     for (const [quality, fieldName] of Object.entries(QUALITY_FIELD_MAP)) {
       const uploadedFile = files[fieldName]?.[0];
       if (uploadedFile && videoQualities[quality]) {
+        hasLocalVideoUpload = true;
         videoQualities[quality] = await ensureBrowserCompatibleVideo(
           uploadedFile.path,
           videoQualities[quality]
@@ -197,7 +236,7 @@ export async function createMovie(req, res) {
       genres: parsedGenres,
       releaseYear: parsedYear,
       duration: String(duration).trim(),
-      posterPath: `/uploads/posters/${posterFile.filename}`,
+      posterPath: resolvedPosterPath,
       videoQualities,
       featured: isFeatured,
       categoryType: categoryType === 'series' ? 'series' : 'movie',
@@ -207,9 +246,10 @@ export async function createMovie(req, res) {
     });
 
     const missingLower =
-      (movie.videoQualities?.['1080p'] &&
+      hasLocalVideoUpload &&
+      ((movie.videoQualities?.['1080p'] &&
         (!movie.videoQualities?.['720p'] || !movie.videoQualities?.['480p'])) ||
-      (movie.videoQualities?.['720p'] && !movie.videoQualities?.['480p']);
+        (movie.videoQualities?.['720p'] && !movie.videoQualities?.['480p']));
 
     if (missingLower) {
       queueLowerQualityTranscoding(movie._id);
@@ -260,6 +300,8 @@ export async function updateMovie(req, res) {
       categoryType,
       languages,
       maturityRating,
+      posterUrl,
+      posterPath: bodyPosterPath,
     } = req.body;
 
     if (categoryType === 'movie' || categoryType === 'series') {
@@ -317,9 +359,17 @@ export async function updateMovie(req, res) {
 
     const filesToDeleteAfterSave = [];
 
+    const replacementPosterUrl =
+      typeof (posterUrl || bodyPosterPath) === 'string' && (posterUrl || bodyPosterPath).trim()
+        ? (posterUrl || bodyPosterPath).trim()
+        : null;
+
     if (files.poster?.[0]) {
       filesToDeleteAfterSave.push(movie.posterPath);
       movie.posterPath = `/uploads/posters/${files.poster[0].filename}`;
+    } else if (replacementPosterUrl && replacementPosterUrl !== movie.posterPath) {
+      filesToDeleteAfterSave.push(movie.posterPath);
+      movie.posterPath = replacementPosterUrl;
     }
 
     const nextQualities = {
@@ -338,13 +388,21 @@ export async function updateMovie(req, res) {
       }
     }
 
+    const bodyQualities = parseVideoQualitiesBody(req.body);
+
     for (const [quality, fieldName] of Object.entries(QUALITY_FIELD_MAP)) {
       const uploadedFile = files[fieldName]?.[0];
+      const bodyQualityUrl = bodyQualities[quality];
       if (uploadedFile) {
         if (nextQualities[quality]) {
           filesToDeleteAfterSave.push(nextQualities[quality]);
         }
         nextQualities[quality] = `/uploads/videos/${uploadedFile.filename}`;
+      } else if (bodyQualityUrl && bodyQualityUrl !== nextQualities[quality]) {
+        if (nextQualities[quality]) {
+          filesToDeleteAfterSave.push(nextQualities[quality]);
+        }
+        nextQualities[quality] = bodyQualityUrl;
       }
     }
 
@@ -355,10 +413,12 @@ export async function updateMovie(req, res) {
       });
     }
 
-    // Ensure newly uploaded video files use browser-compatible MP4 container & AAC audio
+    // Ensure newly uploaded local video files use browser-compatible MP4 container & AAC audio
+    let hasLocalVideoUpdate = false;
     for (const [quality, fieldName] of Object.entries(QUALITY_FIELD_MAP)) {
       const uploadedFile = files[fieldName]?.[0];
-      if (uploadedFile && nextQualities[quality]) {
+      if (uploadedFile && nextQualities[quality] && !isRemoteUrl(nextQualities[quality])) {
+        hasLocalVideoUpdate = true;
         nextQualities[quality] = await ensureBrowserCompatibleVideo(
           uploadedFile.path,
           nextQualities[quality]
@@ -382,7 +442,8 @@ export async function updateMovie(req, res) {
     await movie.save();
     await Promise.all(filesToDeleteAfterSave.map((p) => deleteFileSafe(p)));
 
-    const uploadedHigherQuality = Boolean(files.video1080p?.[0] || files.video720p?.[0]);
+    const uploadedHigherQuality =
+      hasLocalVideoUpdate && Boolean(files.video1080p?.[0] || files.video720p?.[0]);
     const missingLowerAfterUpdate =
       uploadedHigherQuality &&
       ((movie.videoQualities?.['1080p'] &&

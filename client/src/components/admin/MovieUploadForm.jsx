@@ -4,7 +4,6 @@ import {
   ImagePlus,
   Film,
   Plus,
-  X,
   CheckCircle2,
   AlertCircle,
   Star,
@@ -14,8 +13,10 @@ import {
   ChevronRight,
   Check,
   RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import api from '../../api/client';
+import { uploadFileToR2 } from '../../utils/r2Upload';
 
 const PRESET_LANGUAGES = [
   'Hindi',
@@ -42,6 +43,16 @@ const PRESET_GENRES = [
   'Documentary',
 ];
 
+const INITIAL_UPLOAD_SLOT = {
+  file: null,
+  status: 'idle', // 'idle' | 'uploading' | 'done' | 'error'
+  percent: 0,
+  loaded: 0,
+  total: 0,
+  publicUrl: '',
+  error: '',
+};
+
 function formatBytes(bytes) {
   if (!bytes) return '0 MB';
   const mb = bytes / (1024 * 1024);
@@ -59,7 +70,7 @@ export default function MovieUploadForm({ onMovieUploaded }) {
   const [selectedGenres, setSelectedGenres] = useState([]);
   const [customGenre, setCustomGenre] = useState('');
 
-  // Step 3 form metadata & files
+  // Step 3 form metadata & direct-to-R2 media uploads
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [releaseYear, setReleaseYear] = useState(new Date().getFullYear());
@@ -68,16 +79,15 @@ export default function MovieUploadForm({ onMovieUploaded }) {
   const [maturityRating, setMaturityRating] = useState('U/A 16+');
   const [featured, setFeatured] = useState(false);
 
-  const [posterFile, setPosterFile] = useState(null);
   const [posterPreview, setPosterPreview] = useState('');
-  const [videoFiles, setVideoFiles] = useState({
-    '480p': null,
-    '720p': null,
-    '1080p': null,
+  const [posterUpload, setPosterUpload] = useState({ ...INITIAL_UPLOAD_SLOT });
+  const [videoUploads, setVideoUploads] = useState({
+    '480p': { ...INITIAL_UPLOAD_SLOT },
+    '720p': { ...INITIAL_UPLOAD_SLOT },
+    '1080p': { ...INITIAL_UPLOAD_SLOT },
   });
 
-  const [uploading, setUploading] = useState(false);
-  const [progress, setProgress] = useState({ percent: 0, loaded: 0, total: 0 });
+  const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -87,14 +97,14 @@ export default function MovieUploadForm({ onMovieUploaded }) {
   const video1080Ref = useRef(null);
 
   useEffect(() => {
-    if (!posterFile) {
+    if (!posterUpload.file) {
       setPosterPreview('');
       return;
     }
-    const url = URL.createObjectURL(posterFile);
+    const url = URL.createObjectURL(posterUpload.file);
     setPosterPreview(url);
     return () => URL.revokeObjectURL(url);
-  }, [posterFile]);
+  }, [posterUpload.file]);
 
   const handleSelectLanguage = (lang) => {
     setError('');
@@ -127,7 +137,6 @@ export default function MovieUploadForm({ onMovieUploaded }) {
   const toggleSecondaryGenre = (genre) => {
     setSelectedGenres((prev) => {
       if (prev.includes(genre)) {
-        // Keep at least one genre selected
         return prev.length > 1 ? prev.filter((g) => g !== genre) : prev;
       }
       return [...prev, genre];
@@ -143,8 +152,121 @@ export default function MovieUploadForm({ onMovieUploaded }) {
     });
   };
 
-  const handleVideoChange = (quality, file) => {
-    setVideoFiles((prev) => ({ ...prev, [quality]: file || null }));
+  // Direct-to-R2 Poster Upload upon file selection
+  const startPosterUploadToR2 = async (file) => {
+    if (!file) {
+      setPosterUpload({ ...INITIAL_UPLOAD_SLOT });
+      return;
+    }
+
+    setError('');
+    setPosterUpload({
+      file,
+      status: 'uploading',
+      percent: 0,
+      loaded: 0,
+      total: file.size || 0,
+      publicUrl: '',
+      error: '',
+    });
+
+    try {
+      const { publicUrl } = await uploadFileToR2(file, {
+        folder: 'posters',
+        onProgress: ({ percent, loaded, total }) => {
+          setPosterUpload((prev) => ({
+            ...prev,
+            percent,
+            loaded,
+            total,
+          }));
+        },
+      });
+
+      setPosterUpload((prev) => ({
+        ...prev,
+        status: 'done',
+        percent: 100,
+        publicUrl,
+        error: '',
+      }));
+    } catch (err) {
+      const msg =
+        err.response?.data?.message ||
+        err.message ||
+        'Direct R2 upload failed for poster. Check R2 credentials & bucket CORS.';
+      setPosterUpload((prev) => ({
+        ...prev,
+        status: 'error',
+        error: msg,
+      }));
+    }
+  };
+
+  // Direct-to-R2 Video Upload upon file selection
+  const startVideoUploadToR2 = async (quality, file) => {
+    if (!file) {
+      setVideoUploads((prev) => ({
+        ...prev,
+        [quality]: { ...INITIAL_UPLOAD_SLOT },
+      }));
+      return;
+    }
+
+    setError('');
+    setVideoUploads((prev) => ({
+      ...prev,
+      [quality]: {
+        file,
+        status: 'uploading',
+        percent: 0,
+        loaded: 0,
+        total: file.size || 0,
+        publicUrl: '',
+        error: '',
+      },
+    }));
+
+    try {
+      const { publicUrl } = await uploadFileToR2(file, {
+        folder: 'videos',
+        onProgress: ({ percent, loaded, total }) => {
+          setVideoUploads((prev) => ({
+            ...prev,
+            [quality]: {
+              ...prev[quality],
+              percent,
+              loaded,
+              total,
+            },
+          }));
+        },
+      });
+
+      setVideoUploads((prev) => ({
+        ...prev,
+        [quality]: {
+          ...prev[quality],
+          status: 'done',
+          percent: 100,
+          publicUrl,
+          error: '',
+        },
+      }));
+    } catch (err) {
+      const msg =
+        err.response?.data?.message ||
+        err.message ||
+        `Direct R2 upload failed for ${quality}. Check R2 credentials & bucket CORS.`;
+      setVideoUploads((prev) => ({
+        ...prev,
+        [quality]: {
+          ...prev[quality],
+          status: 'error',
+          error: msg,
+        },
+      }));
+    }
   };
 
   const resetForm = () => {
@@ -161,13 +283,21 @@ export default function MovieUploadForm({ onMovieUploaded }) {
     setCategoryType('movie');
     setMaturityRating('U/A 16+');
     setFeatured(false);
-    setPosterFile(null);
-    setVideoFiles({ '480p': null, '720p': null, '1080p': null });
+    setPosterUpload({ ...INITIAL_UPLOAD_SLOT });
+    setVideoUploads({
+      '480p': { ...INITIAL_UPLOAD_SLOT },
+      '720p': { ...INITIAL_UPLOAD_SLOT },
+      '1080p': { ...INITIAL_UPLOAD_SLOT },
+    });
     if (posterInputRef.current) posterInputRef.current.value = '';
     if (video480Ref.current) video480Ref.current.value = '';
     if (video720Ref.current) video720Ref.current.value = '';
     if (video1080Ref.current) video1080Ref.current.value = '';
   };
+
+  const isAnyUploadInProgress =
+    posterUpload.status === 'uploading' ||
+    Object.values(videoUploads).some((slot) => slot.status === 'uploading');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -188,12 +318,23 @@ export default function MovieUploadForm({ onMovieUploaded }) {
       setError('Title, description, and duration are required.');
       return;
     }
-    if (!posterFile) {
-      setError('Please select a poster/thumbnail image.');
+    if (isAnyUploadInProgress) {
+      setError('Please wait for all direct Cloudflare R2 uploads to finish.');
       return;
     }
-    if (!videoFiles['480p'] && !videoFiles['720p'] && !videoFiles['1080p']) {
-      setError('Please upload at least one video quality file (480p, 720p, or 1080p).');
+    if (!posterUpload.publicUrl) {
+      setError('Please upload a poster/thumbnail image to Cloudflare R2.');
+      return;
+    }
+
+    const uploadedQualities = {
+      '480p': videoUploads['480p'].publicUrl || null,
+      '720p': videoUploads['720p'].publicUrl || null,
+      '1080p': videoUploads['1080p'].publicUrl || null,
+    };
+
+    if (!Object.values(uploadedQualities).some(Boolean)) {
+      setError('Please upload at least one video quality file (480p, 720p, or 1080p) to R2.');
       return;
     }
 
@@ -202,47 +343,33 @@ export default function MovieUploadForm({ onMovieUploaded }) {
       ...extraLanguages.filter((l) => l !== selectedLanguage),
     ];
 
-    const formData = new FormData();
-    formData.append('title', title.trim());
-    formData.append('description', description.trim());
-    formData.append('genres', JSON.stringify(selectedGenres));
-    formData.append('languages', JSON.stringify(finalLanguages));
-    formData.append('releaseYear', String(releaseYear));
-    formData.append('duration', duration.trim());
-    formData.append('categoryType', categoryType);
-    formData.append('maturityRating', maturityRating.trim() || 'U/A 16+');
-    formData.append('featured', String(featured));
-    formData.append('poster', posterFile);
-
-    if (videoFiles['480p']) formData.append('video480p', videoFiles['480p']);
-    if (videoFiles['720p']) formData.append('video720p', videoFiles['720p']);
-    if (videoFiles['1080p']) formData.append('video1080p', videoFiles['1080p']);
-
-    setUploading(true);
-    setProgress({ percent: 0, loaded: 0, total: 0 });
-
+    setPublishing(true);
     try {
-      const { data } = await api.post('/admin/movies', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (evt) => {
-          const total = evt.total || 0;
-          const loaded = evt.loaded || 0;
-          const percent = total > 0 ? Math.min(100, Math.round((loaded * 100) / total)) : 0;
-          setProgress({ percent, loaded, total });
-        },
+      const { data } = await api.post('/admin/movies', {
+        title: title.trim(),
+        description: description.trim(),
+        genres: selectedGenres,
+        languages: finalLanguages,
+        releaseYear: Number(releaseYear),
+        duration: duration.trim(),
+        categoryType,
+        maturityRating: maturityRating.trim() || 'U/A 16+',
+        featured,
+        posterUrl: posterUpload.publicUrl,
+        videoQualities: uploadedQualities,
       });
 
       setSuccess(
-        `"${data.movie.title}" published to ${selectedLanguage} → ${selectedGenres[0]}!`
+        `"${data.movie.title}" uploaded via Cloudflare R2 and published to ${selectedLanguage} → ${selectedGenres[0]}!`
       );
       resetForm();
       onMovieUploaded?.(data.movie);
     } catch (err) {
       setError(
-        err.response?.data?.message || 'Upload failed. Please check your files and try again.'
+        err.response?.data?.message || 'Failed to save movie record. Please try again.'
       );
     } finally {
-      setUploading(false);
+      setPublishing(false);
     }
   };
 
@@ -261,10 +388,10 @@ export default function MovieUploadForm({ onMovieUploaded }) {
         <div>
           <h2 className="text-xl font-bold text-white flex items-center gap-2">
             <UploadCloud className="w-5 h-5 text-[#E50914]" />
-            Upload New Movie
+            Upload New Movie (Direct to Cloudflare R2)
           </h2>
           <p className="text-xs text-neutral-400 mt-1">
-            Follow the 3-step guided flow to categorize and publish your movie to MongoDB.
+            Follow the 3-step guided flow. Media files upload directly to Cloudflare R2 via presigned URLs.
           </p>
         </div>
 
@@ -333,29 +460,31 @@ export default function MovieUploadForm({ onMovieUploaded }) {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[...new Set([...PRESET_LANGUAGES, ...(selectedLanguage ? [selectedLanguage] : [])])].map((lang) => {
-              const active = selectedLanguage === lang;
-              return (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => handleSelectLanguage(lang)}
-                  className={`group p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                    active
-                      ? 'bg-[#E50914] border-[#E50914] text-white shadow-lg shadow-[#E50914]/25'
-                      : 'bg-[#121212] border-white/15 hover:border-[#E50914]/70 hover:bg-white/[0.04] text-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-base font-bold">{lang}</span>
-                    <ChevronRight className="w-4 h-4 text-neutral-400 group-hover:text-white group-hover:translate-x-0.5 transition" />
-                  </div>
-                  <p className="text-[11px] text-neutral-400 group-hover:text-neutral-200 mt-1">
-                    Select {lang}
-                  </p>
-                </button>
-              );
-            })}
+            {[...new Set([...PRESET_LANGUAGES, ...(selectedLanguage ? [selectedLanguage] : [])])].map(
+              (lang) => {
+                const active = selectedLanguage === lang;
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => handleSelectLanguage(lang)}
+                    className={`group p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#E50914] border-[#E50914] text-white shadow-lg shadow-[#E50914]/25'
+                        : 'bg-[#121212] border-white/15 hover:border-[#E50914]/70 hover:bg-white/[0.04] text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-base font-bold">{lang}</span>
+                      <ChevronRight className="w-4 h-4 text-neutral-400 group-hover:text-white group-hover:translate-x-0.5 transition" />
+                    </div>
+                    <p className="text-[11px] text-neutral-400 group-hover:text-neutral-200 mt-1">
+                      Select {lang}
+                    </p>
+                  </button>
+                );
+              }
+            )}
           </div>
 
           {/* Custom Language Option */}
@@ -419,26 +548,28 @@ export default function MovieUploadForm({ onMovieUploaded }) {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {[...new Set([...PRESET_GENRES, ...(primaryGenre ? [primaryGenre] : [])])].map((genre) => {
-              const active = selectedGenres.includes(genre);
-              return (
-                <button
-                  key={genre}
-                  type="button"
-                  onClick={() => handleSelectPrimaryGenre(genre)}
-                  className={`group p-4 rounded-xl border text-left transition-all cursor-pointer ${
-                    active
-                      ? 'bg-[#E50914] border-[#E50914] text-white shadow-lg shadow-[#E50914]/25'
-                      : 'bg-[#121212] border-white/15 hover:border-[#E50914]/70 hover:bg-white/[0.04] text-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm sm:text-base font-bold">{genre}</span>
-                    <ChevronRight className="w-4 h-4 text-neutral-400 group-hover:text-white group-hover:translate-x-0.5 transition" />
-                  </div>
-                </button>
-              );
-            })}
+            {[...new Set([...PRESET_GENRES, ...(primaryGenre ? [primaryGenre] : [])])].map(
+              (genre) => {
+                const active = selectedGenres.includes(genre);
+                return (
+                  <button
+                    key={genre}
+                    type="button"
+                    onClick={() => handleSelectPrimaryGenre(genre)}
+                    className={`group p-4 rounded-xl border text-left transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#E50914] border-[#E50914] text-white shadow-lg shadow-[#E50914]/25'
+                        : 'bg-[#121212] border-white/15 hover:border-[#E50914]/70 hover:bg-white/[0.04] text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm sm:text-base font-bold">{genre}</span>
+                      <ChevronRight className="w-4 h-4 text-neutral-400 group-hover:text-white group-hover:translate-x-0.5 transition" />
+                    </div>
+                  </button>
+                );
+              }
+            )}
           </div>
 
           {/* Custom Genre Option */}
@@ -473,7 +604,7 @@ export default function MovieUploadForm({ onMovieUploaded }) {
         </div>
       )}
 
-      {/* STEP 3: Movie Details & Upload */}
+      {/* STEP 3: Movie Details & Direct-to-R2 Uploads */}
       {step === 3 && (
         <form onSubmit={handleSubmit} className="space-y-6">
           {/* Category Badge Banner */}
@@ -589,7 +720,10 @@ export default function MovieUploadForm({ onMovieUploaded }) {
               <div className="space-y-3 bg-[#141414] border border-white/10 rounded-xl p-3.5">
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-2">
-                    Genres <span className="font-normal text-neutral-500">(Add extra genres if applicable)</span>
+                    Genres{' '}
+                    <span className="font-normal text-neutral-500">
+                      (Add extra genres if applicable)
+                    </span>
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {[...new Set([primaryGenre, ...PRESET_GENRES])].map((genre) => {
@@ -614,7 +748,10 @@ export default function MovieUploadForm({ onMovieUploaded }) {
 
                 <div>
                   <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-2">
-                    Audio Languages <span className="font-normal text-neutral-500">(Primary: {selectedLanguage})</span>
+                    Audio Languages{' '}
+                    <span className="font-normal text-neutral-500">
+                      (Primary: {selectedLanguage})
+                    </span>
                   </label>
                   <div className="flex flex-wrap gap-1.5">
                     {[...new Set([selectedLanguage, ...PRESET_LANGUAGES])].map((lang) => {
@@ -668,7 +805,7 @@ export default function MovieUploadForm({ onMovieUploaded }) {
               </label>
             </div>
 
-            {/* Poster Upload Column */}
+            {/* Poster Upload Column (Direct to Cloudflare R2) */}
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-300 mb-1.5">
                 Poster / Thumbnail Image *
@@ -695,7 +832,7 @@ export default function MovieUploadForm({ onMovieUploaded }) {
                       <ImagePlus className="w-6 h-6" />
                     </div>
                     <p className="text-sm font-medium text-neutral-200">Select Poster Artwork</p>
-                    <p className="text-xs text-neutral-500">JPG, PNG, WebP, or AVIF</p>
+                    <p className="text-xs text-neutral-500">Uploads directly to Cloudflare R2</p>
                   </div>
                 )}
               </div>
@@ -703,47 +840,84 @@ export default function MovieUploadForm({ onMovieUploaded }) {
                 ref={posterInputRef}
                 type="file"
                 accept="image/*"
-                onChange={(e) => setPosterFile(e.target.files?.[0] || null)}
+                onChange={(e) => startPosterUploadToR2(e.target.files?.[0] || null)}
                 className="hidden"
               />
-              {posterFile && (
-                <p className="text-xs text-neutral-400 mt-2 truncate">
-                  Selected: <span className="text-neutral-200">{posterFile.name}</span>
-                </p>
+
+              {posterUpload.file && (
+                <div className="mt-2.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-neutral-300 truncate">{posterUpload.file.name}</span>
+                    {posterUpload.status === 'done' && (
+                      <span className="text-emerald-400 font-semibold shrink-0">R2 Ready ✓</span>
+                    )}
+                    {posterUpload.status === 'uploading' && (
+                      <span className="text-[#E50914] font-semibold shrink-0">
+                        {posterUpload.percent}%
+                      </span>
+                    )}
+                  </div>
+
+                  {posterUpload.status === 'uploading' && (
+                    <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#E50914] transition-all"
+                        style={{ width: `${posterUpload.percent}%` }}
+                      />
+                    </div>
+                  )}
+
+                  {posterUpload.status === 'error' && (
+                    <div className="text-red-300 bg-[#E50914]/15 border border-[#E50914]/40 rounded p-2 space-y-1">
+                      <p>{posterUpload.error}</p>
+                      <button
+                        type="button"
+                        onClick={() => startPosterUploadToR2(posterUpload.file)}
+                        className="underline text-white font-semibold cursor-pointer"
+                      >
+                        Retry Upload
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>
 
-          {/* Multi-Quality Video Upload Slots */}
+          {/* Multi-Quality Direct-to-R2 Video Upload Slots */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-300 mb-2">
-              Video Quality Streams *{' '}
+              Video Quality Streams (Direct R2 PUT) *{' '}
               <span className="text-neutral-500 font-normal">
-                (Upload 480p, 720p, and/or 1080p MP4/WebM)
+                (Selecting a video immediately uploads to Cloudflare R2)
               </span>
             </label>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {['480p', '720p', '1080p'].map((quality) => {
-                const file = videoFiles[quality];
+                const slot = videoUploads[quality];
                 return (
                   <div
                     key={quality}
-                    className={`rounded-xl border p-4 transition ${
-                      file
-                        ? 'bg-[#E50914]/10 border-[#E50914]/50'
+                    className={`rounded-xl border p-4 transition space-y-2.5 ${
+                      slot.status === 'done'
+                        ? 'bg-emerald-500/10 border-emerald-500/40'
+                        : slot.status === 'error'
+                        ? 'bg-[#E50914]/10 border-[#E50914]/60'
+                        : slot.file
+                        ? 'bg-[#E50914]/10 border-[#E50914]/40'
                         : 'bg-[#121212] border-white/15 hover:border-white/30'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center justify-between">
                       <span className="inline-flex items-center gap-1.5 text-sm font-bold text-white">
                         <Film className="w-4 h-4 text-[#E50914]" />
                         {quality} Quality
                       </span>
-                      {file && (
+                      {slot.file && (
                         <button
                           type="button"
                           onClick={() => {
-                            handleVideoChange(quality, null);
+                            startVideoUploadToR2(quality, null);
                             if (qualityRefs[quality].current) {
                               qualityRefs[quality].current.value = '';
                             }
@@ -759,14 +933,50 @@ export default function MovieUploadForm({ onMovieUploaded }) {
                       ref={qualityRefs[quality]}
                       type="file"
                       accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv"
-                      onChange={(e) => handleVideoChange(quality, e.target.files?.[0])}
+                      onChange={(e) => startVideoUploadToR2(quality, e.target.files?.[0] || null)}
                       className="hidden"
                     />
 
-                    {file ? (
-                      <div className="text-xs space-y-1">
-                        <p className="text-neutral-100 font-medium truncate">{file.name}</p>
-                        <p className="text-neutral-400">{formatBytes(file.size)}</p>
+                    {slot.file ? (
+                      <div className="text-xs space-y-2">
+                        <p className="text-neutral-100 font-medium truncate">{slot.file.name}</p>
+                        <div className="flex items-center justify-between text-neutral-400">
+                          <span>{formatBytes(slot.file.size)}</span>
+                          {slot.status === 'uploading' && (
+                            <span className="text-[#E50914] font-bold inline-flex items-center gap-1">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              {slot.percent}%
+                            </span>
+                          )}
+                          {slot.status === 'done' && (
+                            <span className="text-emerald-400 font-semibold">Uploaded to R2 ✓</span>
+                          )}
+                          {slot.status === 'error' && (
+                            <span className="text-red-400 font-semibold">Failed</span>
+                          )}
+                        </div>
+
+                        {slot.status === 'uploading' && (
+                          <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-[#E50914] transition-all duration-150 rounded-full"
+                              style={{ width: `${slot.percent}%` }}
+                            />
+                          </div>
+                        )}
+
+                        {slot.status === 'error' && (
+                          <div className="text-[11px] text-red-200 bg-black/40 rounded p-2 space-y-1">
+                            <p className="break-words">{slot.error}</p>
+                            <button
+                              type="button"
+                              onClick={() => startVideoUploadToR2(quality, slot.file)}
+                              className="underline font-semibold text-white cursor-pointer"
+                            >
+                              Retry {quality}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <button
@@ -783,39 +993,18 @@ export default function MovieUploadForm({ onMovieUploaded }) {
             </div>
           </div>
 
-          {/* Upload Progress Bar */}
-          {uploading && (
-            <div className="bg-[#121212] border border-white/15 rounded-lg p-4 space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold">
-                <span className="text-white">
-                  {progress.percent < 100
-                    ? 'Uploading movie files to server...'
-                    : 'Processing video audio & saving to MongoDB...'}
-                </span>
-                <span className="text-[#E50914]">{progress.percent}%</span>
-              </div>
-              <div className="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-[#E50914] transition-all duration-200 rounded-full"
-                  style={{ width: `${progress.percent}%` }}
-                />
-              </div>
-              {progress.total > 0 && (
-                <p className="text-[11px] text-neutral-400">
-                  {formatBytes(progress.loaded)} of {formatBytes(progress.total)} uploaded
-                </p>
-              )}
-            </div>
-          )}
-
           <div className="flex justify-end pt-2">
             <button
               type="submit"
-              disabled={uploading}
+              disabled={publishing || isAnyUploadInProgress}
               className="inline-flex items-center gap-2 bg-[#E50914] hover:bg-[#f40612] disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold px-6 py-3 rounded-lg transition shadow-lg shadow-[#E50914]/25 cursor-pointer"
             >
               <UploadCloud className="w-5 h-5" />
-              {uploading ? `Uploading (${progress.percent}%)...` : 'Publish Movie'}
+              {isAnyUploadInProgress
+                ? 'Uploading files to R2...'
+                : publishing
+                ? 'Saving Movie to MongoDB...'
+                : 'Publish Movie'}
             </button>
           </div>
         </form>

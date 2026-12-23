@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { X, Save, AlertCircle, Star, Film, ImagePlus } from 'lucide-react';
+import { X, Save, AlertCircle, Star, Film, ImagePlus, Loader2 } from 'lucide-react';
 import api, { resolveMediaUrl } from '../../api/client';
+import { uploadFileToR2 } from '../../utils/r2Upload';
 
 const PRESET_LANGUAGES = [
   'Hindi',
@@ -27,6 +28,14 @@ const PRESET_GENRES = [
   'Documentary',
 ];
 
+const EMPTY_SLOT = {
+  file: null,
+  status: 'idle',
+  percent: 0,
+  publicUrl: '',
+  error: '',
+};
+
 export default function EditMovieModal({ movie, onClose, onSaved }) {
   const [title, setTitle] = useState(movie.title || '');
   const [description, setDescription] = useState(movie.description || '');
@@ -40,16 +49,15 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
   );
   const [featured, setFeatured] = useState(Boolean(movie.featured));
 
-  const [posterFile, setPosterFile] = useState(null);
-  const [videoFiles, setVideoFiles] = useState({
-    '480p': null,
-    '720p': null,
-    '1080p': null,
+  const [posterUpload, setPosterUpload] = useState({ ...EMPTY_SLOT });
+  const [videoUploads, setVideoUploads] = useState({
+    '480p': { ...EMPTY_SLOT },
+    '720p': { ...EMPTY_SLOT },
+    '1080p': { ...EMPTY_SLOT },
   });
   const [removeQualities, setRemoveQualities] = useState([]);
 
   const [saving, setSaving] = useState(false);
-  const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
 
   const toggleRemoveQuality = (q) => {
@@ -57,6 +65,69 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
       prev.includes(q) ? prev.filter((item) => item !== q) : [...prev, q]
     );
   };
+
+  const handlePosterUpload = async (file) => {
+    if (!file) return;
+    setError('');
+    setPosterUpload({ file, status: 'uploading', percent: 0, publicUrl: '', error: '' });
+    try {
+      const { publicUrl } = await uploadFileToR2(file, {
+        folder: 'posters',
+        onProgress: ({ percent }) =>
+          setPosterUpload((prev) => ({ ...prev, percent })),
+      });
+      setPosterUpload({ file, status: 'done', percent: 100, publicUrl, error: '' });
+    } catch (err) {
+      setPosterUpload({
+        file,
+        status: 'error',
+        percent: 0,
+        publicUrl: '',
+        error: err.response?.data?.message || err.message || 'Poster upload to R2 failed.',
+      });
+    }
+  };
+
+  const handleVideoUpload = async (quality, file) => {
+    if (!file) return;
+    setError('');
+    setVideoUploads((prev) => ({
+      ...prev,
+      [quality]: { file, status: 'uploading', percent: 0, publicUrl: '', error: '' },
+    }));
+    try {
+      const { publicUrl } = await uploadFileToR2(file, {
+        folder: 'videos',
+        onProgress: ({ percent }) =>
+          setVideoUploads((prev) => ({
+            ...prev,
+            [quality]: { ...prev[quality], percent },
+          })),
+      });
+      setVideoUploads((prev) => ({
+        ...prev,
+        [quality]: { file, status: 'done', percent: 100, publicUrl, error: '' },
+      }));
+    } catch (err) {
+      setVideoUploads((prev) => ({
+        ...prev,
+        [quality]: {
+          file,
+          status: 'error',
+          percent: 0,
+          publicUrl: '',
+          error:
+            err.response?.data?.message ||
+            err.message ||
+            `${quality} upload to R2 failed.`,
+        },
+      }));
+    }
+  };
+
+  const isUploading =
+    posterUpload.status === 'uploading' ||
+    Object.values(videoUploads).some((v) => v.status === 'uploading');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -72,37 +143,41 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
       return;
     }
 
-    const formData = new FormData();
-    formData.append('title', title.trim());
-    formData.append('description', description.trim());
-    formData.append('genres', JSON.stringify(genres));
-    formData.append('releaseYear', String(releaseYear));
-    formData.append('duration', duration.trim());
-    formData.append('categoryType', categoryType);
-    formData.append('maturityRating', maturityRating.trim() || 'U/A 16+');
-    formData.append('languages', languagesText);
-    formData.append('featured', String(featured));
-
-    if (removeQualities.length > 0) {
-      formData.append('removeQualities', JSON.stringify(removeQualities));
+    if (isUploading) {
+      setError('Please wait for active Cloudflare R2 uploads to finish.');
+      return;
     }
-    if (posterFile) formData.append('poster', posterFile);
-    if (videoFiles['480p']) formData.append('video480p', videoFiles['480p']);
-    if (videoFiles['720p']) formData.append('video720p', videoFiles['720p']);
-    if (videoFiles['1080p']) formData.append('video1080p', videoFiles['1080p']);
+
+    const payload = {
+      title: title.trim(),
+      description: description.trim(),
+      genres,
+      releaseYear: Number(releaseYear),
+      duration: duration.trim(),
+      categoryType,
+      maturityRating: maturityRating.trim() || 'U/A 16+',
+      languages: languagesText,
+      featured,
+      removeQualities,
+    };
+
+    if (posterUpload.publicUrl) {
+      payload.posterUrl = posterUpload.publicUrl;
+    }
+
+    const videoQualities = {};
+    for (const q of ['480p', '720p', '1080p']) {
+      if (videoUploads[q].publicUrl) {
+        videoQualities[q] = videoUploads[q].publicUrl;
+      }
+    }
+    if (Object.keys(videoQualities).length > 0) {
+      payload.videoQualities = videoQualities;
+    }
 
     setSaving(true);
-    setProgress(0);
-
     try {
-      const { data } = await api.put(`/admin/movies/${movie._id}`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-        onUploadProgress: (evt) => {
-          if (evt.total) {
-            setProgress(Math.min(100, Math.round((evt.loaded * 100) / evt.total)));
-          }
-        },
-      });
+      const { data } = await api.put(`/admin/movies/${movie._id}`, payload);
       onSaved?.(data.movie);
       onClose();
     } catch (err) {
@@ -314,10 +389,10 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
             Featured on Home Hero Banner
           </label>
 
-          {/* Optional Poster Replacement */}
+          {/* Optional Poster Replacement via R2 */}
           <div className="border-t border-white/10 pt-4">
             <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-300 mb-2">
-              Replace Poster (Optional)
+              Replace Poster (Direct to R2)
             </label>
             <div className="flex items-center gap-4">
               <img
@@ -325,29 +400,42 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                 alt={movie.title}
                 className="w-14 h-20 object-cover rounded border border-white/15"
               />
-              <label className="inline-flex items-center gap-2 bg-[#121212] hover:bg-white/10 border border-white/15 px-3.5 py-2 rounded-lg text-xs text-neutral-200 cursor-pointer transition">
-                <ImagePlus className="w-4 h-4 text-[#E50914]" />
-                {posterFile ? posterFile.name : 'Choose new poster image'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => setPosterFile(e.target.files?.[0] || null)}
-                  className="hidden"
-                />
-              </label>
+              <div className="space-y-1.5 flex-1">
+                <label className="inline-flex items-center gap-2 bg-[#121212] hover:bg-white/10 border border-white/15 px-3.5 py-2 rounded-lg text-xs text-neutral-200 cursor-pointer transition">
+                  <ImagePlus className="w-4 h-4 text-[#E50914]" />
+                  {posterUpload.file ? posterUpload.file.name : 'Choose new poster image'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handlePosterUpload(e.target.files?.[0] || null)}
+                    className="hidden"
+                  />
+                </label>
+                {posterUpload.status === 'uploading' && (
+                  <p className="text-[11px] text-[#E50914]">
+                    Uploading poster to R2 ({posterUpload.percent}%)...
+                  </p>
+                )}
+                {posterUpload.status === 'done' && (
+                  <p className="text-[11px] text-emerald-400">Poster uploaded to R2 ✓</p>
+                )}
+                {posterUpload.status === 'error' && (
+                  <p className="text-[11px] text-red-300">{posterUpload.error}</p>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Optional Quality Additions/Replacements */}
+          {/* Optional Quality Additions/Replacements via R2 */}
           <div className="border-t border-white/10 pt-4 space-y-2">
             <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-300">
-              Manage Video Resolutions
+              Manage Video Resolutions (Direct to R2)
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {(['480p', '720p', '1080p']).map((q) => {
+              {['480p', '720p', '1080p'].map((q) => {
                 const exists = Boolean(movie.videoQualities?.[q]);
                 const markedRemove = removeQualities.includes(q);
-                const replacement = videoFiles[q];
+                const slot = videoUploads[q];
                 return (
                   <div
                     key={q}
@@ -368,21 +456,42 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                     </div>
 
                     <label className="block w-full text-center py-1.5 px-2 rounded border border-dashed border-white/20 hover:border-[#E50914] text-neutral-300 cursor-pointer truncate">
-                      {replacement ? replacement.name : exists ? 'Replace file' : '+ Add file'}
+                      {slot.file ? slot.file.name : exists ? 'Replace via R2' : '+ Upload via R2'}
                       <input
                         type="file"
                         accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv"
-                        onChange={(e) =>
-                          setVideoFiles((prev) => ({
-                            ...prev,
-                            [q]: e.target.files?.[0] || null,
-                          }))
-                        }
+                        onChange={(e) => handleVideoUpload(q, e.target.files?.[0] || null)}
                         className="hidden"
                       />
                     </label>
 
-                    {exists && !replacement && (
+                    {slot.status === 'uploading' && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-[#E50914]">
+                          <span className="inline-flex items-center gap-1">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            Uploading
+                          </span>
+                          <span>{slot.percent}%</span>
+                        </div>
+                        <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-[#E50914] transition-all"
+                            style={{ width: `${slot.percent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {slot.status === 'done' && (
+                      <p className="text-[10px] text-emerald-400 font-semibold">R2 Ready ✓</p>
+                    )}
+
+                    {slot.status === 'error' && (
+                      <p className="text-[10px] text-red-300 break-words">{slot.error}</p>
+                    )}
+
+                    {exists && !slot.file && (
                       <button
                         type="button"
                         onClick={() => toggleRemoveQuality(q)}
@@ -401,23 +510,6 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
             </div>
           </div>
 
-          {saving && progress > 0 && (
-            <div className="space-y-1">
-              <div className="flex justify-between text-xs text-neutral-300">
-                <span>
-                  {progress < 100 ? 'Uploading updates...' : 'Processing video & saving updates...'}
-                </span>
-                <span>{progress}%</span>
-              </div>
-              <div className="w-full h-2 bg-white/10 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-[#E50914] transition-all"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            </div>
-          )}
-
           <div className="flex justify-end gap-3 pt-3 border-t border-white/10">
             <button
               type="button"
@@ -428,11 +520,11 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || isUploading}
               className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#E50914] hover:bg-[#f40612] disabled:opacity-60 text-sm font-bold text-white transition cursor-pointer"
             >
               <Save className="w-4 h-4" />
-              {saving ? 'Saving...' : 'Save Changes'}
+              {isUploading ? 'Uploading to R2...' : saving ? 'Saving...' : 'Save Changes'}
             </button>
           </div>
         </form>

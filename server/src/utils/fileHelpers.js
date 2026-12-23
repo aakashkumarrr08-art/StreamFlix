@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { UPLOADS_DIR } from '../config/paths.js';
+import { isRemoteUrl, deleteR2ObjectByUrl } from './r2Storage.js';
 
 const MIME_TYPES = {
   '.mp4': 'video/mp4',
@@ -28,6 +29,11 @@ export function resolveUploadFilePath(storedPath) {
 
 export async function deleteFileSafe(storedPath) {
   try {
+    if (!storedPath) return;
+    if (isRemoteUrl(storedPath)) {
+      await deleteR2ObjectByUrl(storedPath);
+      return;
+    }
     const absPath = resolveUploadFilePath(storedPath);
     if (!absPath) return;
     await fs.promises.unlink(absPath);
