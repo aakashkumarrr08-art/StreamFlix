@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { X, Save, AlertCircle, Star, Film, ImagePlus, Loader2 } from 'lucide-react';
+import { X, Save, AlertCircle, Star, Film, ImagePlus, Loader2, AlertTriangle } from 'lucide-react';
 import api, { resolveMediaUrl } from '../../api/client';
 import { uploadFileToR2 } from '../../utils/r2Upload';
+import {
+  prepareVideoForBrowserUpload,
+  isFileTooLargeForWasm,
+} from '../../utils/browserMediaFixer';
 
 const PRESET_LANGUAGES = [
   'Hindi',
@@ -31,9 +35,12 @@ const PRESET_GENRES = [
 const EMPTY_SLOT = {
   file: null,
   status: 'idle',
+  stage: '',
   percent: 0,
   publicUrl: '',
+  converted: false,
   error: '',
+  fromWasmError: false,
 };
 
 export default function EditMovieModal({ movie, onClose, onSaved }) {
@@ -88,15 +95,75 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     }
   };
 
-  const handleVideoUpload = async (quality, file) => {
-    if (!file) return;
+  const handleVideoUpload = async (quality, file, { skipWasm = false } = {}) => {
+    if (!file) {
+      setVideoUploads((prev) => ({ ...prev, [quality]: { ...EMPTY_SLOT } }));
+      return;
+    }
     setError('');
+
+    if (!skipWasm && isFileTooLargeForWasm(file)) {
+      setVideoUploads((prev) => ({
+        ...prev,
+        [quality]: { ...EMPTY_SLOT, file, status: 'size_warning' },
+      }));
+      return;
+    }
+
+    let fileToUpload = file;
+    let converted = false;
+
+    if (!skipWasm) {
+      setVideoUploads((prev) => ({
+        ...prev,
+        [quality]: { ...EMPTY_SLOT, file, status: 'optimizing', stage: 'loading', percent: 0 },
+      }));
+
+      try {
+        const res = await prepareVideoForBrowserUpload(file, {
+          onStatus: ({ stage, percent }) => {
+            setVideoUploads((prev) => ({
+              ...prev,
+              [quality]: {
+                ...prev[quality],
+                status: 'optimizing',
+                stage,
+                percent: percent ?? prev[quality].percent,
+              },
+            }));
+          },
+        });
+        fileToUpload = res.file;
+        converted = res.converted;
+      } catch (err) {
+        setVideoUploads((prev) => ({
+          ...prev,
+          [quality]: {
+            ...EMPTY_SLOT,
+            file,
+            status: 'error',
+            fromWasmError: true,
+            error: err.message || 'In-browser audio optimization failed.',
+          },
+        }));
+        return;
+      }
+    }
+
     setVideoUploads((prev) => ({
       ...prev,
-      [quality]: { file, status: 'uploading', percent: 0, publicUrl: '', error: '' },
+      [quality]: {
+        ...EMPTY_SLOT,
+        file: fileToUpload,
+        status: 'uploading',
+        stage: 'uploading',
+        percent: 0,
+        converted,
+      },
     }));
+
     try {
-      const { publicUrl } = await uploadFileToR2(file, {
+      const { publicUrl } = await uploadFileToR2(fileToUpload, {
         folder: 'videos',
         onProgress: ({ percent }) =>
           setVideoUploads((prev) => ({
@@ -106,16 +173,23 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
       });
       setVideoUploads((prev) => ({
         ...prev,
-        [quality]: { file, status: 'done', percent: 100, publicUrl, error: '' },
+        [quality]: {
+          ...prev[quality],
+          status: 'done',
+          percent: 100,
+          publicUrl,
+          error: '',
+        },
       }));
     } catch (err) {
       setVideoUploads((prev) => ({
         ...prev,
         [quality]: {
-          file,
+          ...prev[quality],
           status: 'error',
           percent: 0,
           publicUrl: '',
+          fromWasmError: false,
           error:
             err.response?.data?.message ||
             err.message ||
@@ -127,7 +201,7 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
 
   const isUploading =
     posterUpload.status === 'uploading' ||
-    Object.values(videoUploads).some((v) => v.status === 'uploading');
+    Object.values(videoUploads).some((v) => ['optimizing', 'uploading'].includes(v.status));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -465,30 +539,86 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                       />
                     </label>
 
-                    {slot.status === 'uploading' && (
+                    {(slot.status === 'optimizing' || slot.status === 'uploading') && (
                       <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[10px] text-[#E50914]">
+                        <div
+                          className={`flex items-center justify-between text-[10px] ${
+                            slot.status === 'optimizing' ? 'text-amber-300' : 'text-[#E50914]'
+                          }`}
+                        >
                           <span className="inline-flex items-center gap-1">
                             <Loader2 className="w-3 h-3 animate-spin" />
-                            Uploading
+                            {slot.status === 'optimizing'
+                              ? slot.stage === 'loading'
+                                ? 'Loading FFmpeg...'
+                                : slot.stage === 'probing'
+                                ? 'Checking audio...'
+                                : 'Optimizing audio...'
+                              : 'Uploading to R2...'}
                           </span>
                           <span>{slot.percent}%</span>
                         </div>
                         <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
                           <div
-                            className="h-full bg-[#E50914] transition-all"
-                            style={{ width: `${slot.percent}%` }}
+                            className={`h-full transition-all ${
+                              slot.status === 'optimizing' ? 'bg-amber-400' : 'bg-[#E50914]'
+                            }`}
+                            style={{
+                              width: `${
+                                slot.status === 'optimizing' && slot.stage !== 'converting'
+                                  ? 15
+                                  : slot.percent
+                              }%`,
+                            }}
                           />
                         </div>
                       </div>
                     )}
 
+                    {slot.status === 'size_warning' && (
+                      <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[10px] text-amber-100">
+                        <p className="inline-flex items-center gap-1 font-semibold">
+                          <AlertTriangle className="w-3 h-3 text-amber-300 shrink-0" />
+                          &gt;1.5 GB may exceed browser RAM.
+                        </p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleVideoUpload(q, slot.file, { skipWasm: true })}
+                            className="bg-[#E50914] text-white px-2 py-0.5 rounded font-semibold cursor-pointer"
+                          >
+                            Upload As-Is
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleVideoUpload(q, null)}
+                            className="bg-white/15 text-white px-2 py-0.5 rounded cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {slot.status === 'done' && (
-                      <p className="text-[10px] text-emerald-400 font-semibold">R2 Ready ✓</p>
+                      <p className="text-[10px] text-emerald-400 font-semibold">
+                        {slot.converted ? 'AAC Fixed & R2 Ready ✓' : 'R2 Ready ✓'}
+                      </p>
                     )}
 
                     {slot.status === 'error' && (
-                      <p className="text-[10px] text-red-300 break-words">{slot.error}</p>
+                      <div className="text-[10px] text-red-300 space-y-1 break-words">
+                        <p>{slot.error}</p>
+                        {slot.fromWasmError && (
+                          <button
+                            type="button"
+                            onClick={() => handleVideoUpload(q, slot.file, { skipWasm: true })}
+                            className="underline text-amber-300 font-semibold cursor-pointer"
+                          >
+                            Upload As-Is
+                          </button>
+                        )}
+                      </div>
                     )}
 
                     {exists && !slot.file && (
