@@ -189,6 +189,7 @@ export default function Home() {
         {activeTab !== 'mylist' && (
           <HeroBanner
             movie={heroMovieForView}
+            movies={movies}
             onMoreInfo={(movie) => setDetailMovie(movie)}
           />
         )}
