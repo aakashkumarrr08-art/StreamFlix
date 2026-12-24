@@ -37,7 +37,7 @@ export default function Navbar({
   recentMovies = [],
   showSearch = false,
 }) {
-  const { user, isAuthenticated, isAdmin, myList, logout } = useAuth();
+  const { user, isAuthenticated, isAdmin, myList, logout, openAuthModal } = useAuth();
   const [scrolled, setScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(Boolean(searchQuery));
   const [openMenu, setOpenMenu] = useState(null); // 'categories' | 'notifications' | 'profile' | null
@@ -64,6 +64,21 @@ export default function Navbar({
   }, []);
 
   const handleTabClick = (tabId) => {
+    if (tabId === 'mylist' && !isAuthenticated) {
+      openAuthModal({
+        mode: 'login',
+        reason: 'Sign in to view and manage your Watchlist.',
+        onSuccess: () => {
+          if (onTabChange && location.pathname === '/') {
+            onTabChange('mylist');
+          } else {
+            navigate('/?tab=mylist');
+          }
+        },
+      });
+      return;
+    }
+
     if (onTabChange && location.pathname === '/') {
       onTabChange(tabId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -368,115 +383,106 @@ export default function Navbar({
             )}
           </div>
 
-          {/* User Profile Avatar Dropdown */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setOpenMenu((prev) => (prev === 'profile' ? null : 'profile'))}
-              aria-label="Account menu"
-              className="flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full hover:bg-white/10 transition cursor-pointer"
-            >
-              <div className="w-8 h-8 rounded-md bg-gradient-to-br from-[#E50914] to-[#8a050b] border border-white/20 flex items-center justify-center text-xs font-extrabold uppercase text-white shadow">
-                {isAuthenticated ? user?.name?.[0] || 'U' : 'G'}
-              </div>
-              <ChevronDown
-                className={`w-4 h-4 text-neutral-300 transition-transform duration-200 ${
-                  openMenu === 'profile' ? 'rotate-180' : ''
-                }`}
-              />
-            </button>
+          {/* User Profile Avatar Dropdown (Signed In) or Sign In / Sign Up Buttons (Guest) */}
+          {isAuthenticated ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu((prev) => (prev === 'profile' ? null : 'profile'))}
+                aria-label="Account menu"
+                className="flex items-center gap-1.5 pl-1 pr-2 py-1 rounded-full hover:bg-white/10 transition cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-md bg-gradient-to-br from-[#E50914] to-[#8a050b] border border-white/20 flex items-center justify-center text-xs font-extrabold uppercase text-white shadow">
+                  {user?.name?.[0] || 'U'}
+                </div>
+                <ChevronDown
+                  className={`w-4 h-4 text-neutral-300 transition-transform duration-200 ${
+                    openMenu === 'profile' ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-            {openMenu === 'profile' && (
-              <div className="absolute right-0 mt-2.5 w-60 bg-[#181818]/95 backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
-                {isAuthenticated ? (
-                  <>
-                    <div className="px-4 py-3 border-b border-white/10 bg-white/[0.03]">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-bold text-white truncate">{user?.name}</p>
-                        {isAdmin && (
-                          <span className="text-[10px] font-bold uppercase bg-[#E50914] text-white px-1.5 py-0.5 rounded">
-                            Admin
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-neutral-400 truncate mt-0.5">{user?.email}</p>
-                    </div>
-
-                    <div className="py-1.5 text-sm">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenMenu(null);
-                          handleTabClick('mylist');
-                        }}
-                        className="w-full px-4 py-2 text-left text-neutral-200 hover:bg-white/10 flex items-center justify-between cursor-pointer"
-                      >
-                        <span className="inline-flex items-center gap-2.5">
-                          <Bookmark className="w-4 h-4 text-neutral-400" />
-                          My List
-                        </span>
-                        <span className="text-xs text-neutral-400">{myList.length}</span>
-                      </button>
-
+              {openMenu === 'profile' && (
+                <div className="absolute right-0 mt-2.5 w-60 bg-[#181818]/95 backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
+                  <div className="px-4 py-3 border-b border-white/10 bg-white/[0.03]">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold text-white truncate">{user?.name}</p>
                       {isAdmin && (
-                        <Link
-                          to="/admin/dashboard"
-                          onClick={() => setOpenMenu(null)}
-                          className="w-full px-4 py-2 text-neutral-200 hover:bg-white/10 flex items-center gap-2.5"
-                        >
-                          <Shield className="w-4 h-4 text-[#E50914]" />
-                          Admin Dashboard
-                        </Link>
+                        <span className="text-[10px] font-bold uppercase bg-[#E50914] text-white px-1.5 py-0.5 rounded">
+                          Admin
+                        </span>
                       )}
                     </div>
-
-                    <div className="border-t border-white/10 py-1.5">
-                      <button
-                        type="button"
-                        onClick={handleLogout}
-                        className="w-full px-4 py-2 text-left text-sm text-red-300 hover:bg-[#E50914]/15 flex items-center gap-2.5 cursor-pointer"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        Sign Out of StreamFlix
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <div className="py-2 text-sm">
-                    <div className="px-4 py-2 border-b border-white/10 mb-1">
-                      <p className="text-xs font-semibold text-neutral-400">Browsing as Guest</p>
-                    </div>
-                    <Link
-                      to="/login"
-                      onClick={() => setOpenMenu(null)}
-                      className="px-4 py-2 text-neutral-200 hover:bg-white/10 flex items-center gap-2.5"
-                    >
-                      <LogIn className="w-4 h-4 text-[#E50914]" />
-                      Sign In
-                    </Link>
-                    <Link
-                      to="/signup"
-                      onClick={() => setOpenMenu(null)}
-                      className="px-4 py-2 text-neutral-200 hover:bg-white/10 flex items-center gap-2.5"
-                    >
-                      <UserPlus className="w-4 h-4 text-neutral-300" />
-                      Create Account
-                    </Link>
-                    <div className="border-t border-white/10 mt-1 pt-1">
-                      <Link
-                        to="/admin/login"
-                        onClick={() => setOpenMenu(null)}
-                        className="px-4 py-2 text-xs text-neutral-400 hover:text-white hover:bg-white/10 flex items-center gap-2.5"
-                      >
-                        <Shield className="w-3.5 h-3.5 text-[#E50914]" />
-                        Admin Portal
-                      </Link>
-                    </div>
+                    <p className="text-xs text-neutral-400 truncate mt-0.5">{user?.email}</p>
                   </div>
-                )}
-              </div>
-            )}
-          </div>
+
+                  <div className="py-1.5 text-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        handleTabClick('mylist');
+                      }}
+                      className="w-full px-4 py-2 text-left text-neutral-200 hover:bg-white/10 flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        <Bookmark className="w-4 h-4 text-neutral-400" />
+                        My List
+                      </span>
+                      <span className="text-xs text-neutral-400">{myList.length}</span>
+                    </button>
+
+                    {isAdmin && (
+                      <Link
+                        to="/admin/dashboard"
+                        onClick={() => setOpenMenu(null)}
+                        className="w-full px-4 py-2 text-neutral-200 hover:bg-white/10 flex items-center gap-2.5"
+                      >
+                        <Shield className="w-4 h-4 text-[#E50914]" />
+                        Admin Dashboard
+                      </Link>
+                    )}
+                  </div>
+
+                  <div className="border-t border-white/10 py-1.5">
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full px-4 py-2 text-left text-sm text-red-300 hover:bg-[#E50914]/15 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      Sign Out of StreamFlix
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  openAuthModal({ mode: 'login' });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5 hidden sm:inline" />
+                <span>Sign In</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  openAuthModal({ mode: 'signup' });
+                }}
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-full bg-[#E50914] hover:bg-[#f40612] text-xs sm:text-sm font-semibold text-white shadow-md shadow-[#E50914]/25 transition cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5 hidden sm:inline" />
+                <span>Sign Up</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

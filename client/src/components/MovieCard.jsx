@@ -45,7 +45,8 @@ export default function MovieCard({
   onMoreInfo,
 }) {
   const navigate = useNavigate();
-  const { isAuthenticated, myList, likedMovies, toggleMyList, toggleLikeMovie } = useAuth();
+  const { isAuthenticated, myList, likedMovies, toggleMyList, toggleLikeMovie, openAuthModal } =
+    useAuth();
 
   const cardRef = useRef(null);
   const hoverTimerRef = useRef(null);
@@ -128,7 +129,11 @@ export default function MovieCard({
     e.stopPropagation();
     if (!isAuthenticated) {
       setPreviewPos(null);
-      navigate('/login');
+      openAuthModal({
+        mode: 'login',
+        reason: 'Sign in to add titles to your Watchlist.',
+        onSuccess: () => toggleMyList(movie._id),
+      });
       return;
     }
     await toggleMyList(movie._id);
@@ -138,7 +143,11 @@ export default function MovieCard({
     e.stopPropagation();
     if (!isAuthenticated) {
       setPreviewPos(null);
-      navigate('/login');
+      openAuthModal({
+        mode: 'login',
+        reason: 'Sign in to like movies and personalize your feed.',
+        onSuccess: () => toggleLikeMovie(movie._id),
+      });
       return;
     }
     await toggleLikeMovie(movie._id);

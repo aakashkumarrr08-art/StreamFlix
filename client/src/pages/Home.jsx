@@ -12,7 +12,7 @@ import MovieDetailModal from '../components/MovieDetailModal';
 const VALID_TABS = new Set(['home', 'series', 'movies', 'mylist']);
 
 export default function Home() {
-  const { isAuthenticated, myList, watchProgress } = useAuth();
+  const { isAuthenticated, myList, watchProgress, openAuthModal } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = VALID_TABS.has(searchParams.get('tab'))
@@ -314,18 +314,30 @@ export default function Home() {
               Save your favorite movies and series using the + button so you can jump back in anytime.
             </p>
             <div className="flex items-center justify-center gap-3 pt-2">
-              <Link
-                to="/login"
-                className="bg-white hover:bg-neutral-200 text-black font-bold px-6 py-2.5 rounded-md transition"
+              <button
+                type="button"
+                onClick={() =>
+                  openAuthModal({
+                    mode: 'login',
+                    reason: 'Sign in to access your saved Watchlist.',
+                  })
+                }
+                className="bg-white hover:bg-neutral-200 text-black font-bold px-6 py-2.5 rounded-md transition cursor-pointer"
               >
                 Sign In
-              </Link>
-              <Link
-                to="/signup"
-                className="bg-[#E50914] hover:bg-[#f40612] text-white font-bold px-6 py-2.5 rounded-md transition"
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  openAuthModal({
+                    mode: 'signup',
+                    reason: 'Create a free account to build your Watchlist.',
+                  })
+                }
+                className="bg-[#E50914] hover:bg-[#f40612] text-white font-bold px-6 py-2.5 rounded-md transition cursor-pointer"
               >
                 Sign Up
-              </Link>
+              </button>
             </div>
           </div>
         ) : displayedGridMovies.length === 0 ? (

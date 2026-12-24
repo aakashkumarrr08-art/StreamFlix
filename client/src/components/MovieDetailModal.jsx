@@ -14,7 +14,8 @@ export function getMatchPercentage(movie) {
 
 export default function MovieDetailModal({ movie, onClose }) {
   const navigate = useNavigate();
-  const { isAuthenticated, myList, likedMovies, toggleMyList, toggleLikeMovie } = useAuth();
+  const { isAuthenticated, myList, likedMovies, toggleMyList, toggleLikeMovie, openAuthModal } =
+    useAuth();
 
   if (!movie) return null;
 
@@ -26,8 +27,11 @@ export default function MovieDetailModal({ movie, onClose }) {
 
   const handleToggleMyList = async () => {
     if (!isAuthenticated) {
-      onClose();
-      navigate('/login');
+      openAuthModal({
+        mode: 'login',
+        reason: 'Sign in to add titles to your Watchlist.',
+        onSuccess: () => toggleMyList(movie._id),
+      });
       return;
     }
     await toggleMyList(movie._id);
@@ -35,8 +39,11 @@ export default function MovieDetailModal({ movie, onClose }) {
 
   const handleToggleLike = async () => {
     if (!isAuthenticated) {
-      onClose();
-      navigate('/login');
+      openAuthModal({
+        mode: 'login',
+        reason: 'Sign in to like movies and personalize your feed.',
+        onSuccess: () => toggleLikeMovie(movie._id),
+      });
       return;
     }
     await toggleLikeMovie(movie._id);
@@ -84,7 +91,7 @@ export default function MovieDetailModal({ movie, onClose }) {
                 className="inline-flex items-center gap-2 bg-white hover:bg-neutral-200 text-black font-bold px-6 py-2 rounded-md transition cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-current text-black" />
-                {isAuthenticated ? 'Play' : 'Sign In to Play'}
+                Play
               </button>
 
               <button

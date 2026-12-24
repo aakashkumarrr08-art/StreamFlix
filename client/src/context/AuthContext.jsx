@@ -7,6 +7,32 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY));
   const [loading, setLoading] = useState(true);
+  const [authModal, setAuthModal] = useState({
+    open: false,
+    mode: 'login',
+    reason: '',
+    onSuccess: null,
+  });
+
+  const openAuthModal = useCallback((options = {}) => {
+    const normalized =
+      typeof options === 'string' ? { mode: options } : options || {};
+    setAuthModal({
+      open: true,
+      mode: normalized.mode === 'signup' ? 'signup' : 'login',
+      reason: normalized.reason || '',
+      onSuccess: typeof normalized.onSuccess === 'function' ? normalized.onSuccess : null,
+    });
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModal((prev) => ({
+      ...prev,
+      open: false,
+      reason: '',
+      onSuccess: null,
+    }));
+  }, []);
 
   const persistSession = useCallback((nextToken, nextUser) => {
     if (nextToken) {
@@ -80,44 +106,35 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const toggleMyList = useCallback(
-    async (movieId) => {
-      if (!token || !user) return null;
-      const { data } = await api.post(`/movies/${movieId}/mylist`);
-      setUser((prev) => (prev ? { ...prev, myList: data.myList || [] } : prev));
-      return data;
-    },
-    [token, user]
-  );
+  const toggleMyList = useCallback(async (movieId) => {
+    if (!localStorage.getItem(TOKEN_STORAGE_KEY)) return null;
+    const { data } = await api.post(`/movies/${movieId}/mylist`);
+    setUser((prev) => (prev ? { ...prev, myList: data.myList || [] } : prev));
+    return data;
+  }, []);
 
-  const toggleLikeMovie = useCallback(
-    async (movieId) => {
-      if (!token || !user) return null;
-      const { data } = await api.post(`/movies/${movieId}/like`);
-      setUser((prev) => (prev ? { ...prev, likedMovies: data.likedMovies || [] } : prev));
-      return data;
-    },
-    [token, user]
-  );
+  const toggleLikeMovie = useCallback(async (movieId) => {
+    if (!localStorage.getItem(TOKEN_STORAGE_KEY)) return null;
+    const { data } = await api.post(`/movies/${movieId}/like`);
+    setUser((prev) => (prev ? { ...prev, likedMovies: data.likedMovies || [] } : prev));
+    return data;
+  }, []);
 
-  const saveWatchProgress = useCallback(
-    async (movieId, currentTime, duration) => {
-      if (!token || !user) return null;
-      try {
-        const { data } = await api.post(`/movies/${movieId}/progress`, {
-          currentTime,
-          duration,
-        });
-        setUser((prev) =>
-          prev ? { ...prev, watchProgress: data.watchProgress || [] } : prev
-        );
-        return data;
-      } catch {
-        return null;
-      }
-    },
-    [token, user]
-  );
+  const saveWatchProgress = useCallback(async (movieId, currentTime, duration) => {
+    if (!localStorage.getItem(TOKEN_STORAGE_KEY)) return null;
+    try {
+      const { data } = await api.post(`/movies/${movieId}/progress`, {
+        currentTime,
+        duration,
+      });
+      setUser((prev) =>
+        prev ? { ...prev, watchProgress: data.watchProgress || [] } : prev
+      );
+      return data;
+    } catch {
+      return null;
+    }
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -130,6 +147,9 @@ export function AuthProvider({ children }) {
         myList: user?.myList || [],
         likedMovies: user?.likedMovies || [],
         watchProgress: user?.watchProgress || [],
+        authModal,
+        openAuthModal,
+        closeAuthModal,
         registerUser,
         loginUser,
         loginAdmin,

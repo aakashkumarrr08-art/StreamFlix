@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
-import { ProtectedRoute, AdminRoute } from './components/ProtectedRoute';
+import { AdminRoute } from './components/ProtectedRoute';
+import AuthModal from './components/AuthModal';
 
 import Home from './pages/Home';
 import Login from './pages/Login';
@@ -19,14 +20,7 @@ export default function App() {
           <Route path="/signup" element={<Signup />} />
           <Route path="/admin/login" element={<AdminLogin />} />
 
-          <Route
-            path="/watch/:id"
-            element={
-              <ProtectedRoute>
-                <Watch />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/watch/:id" element={<Watch />} />
 
           <Route
             path="/admin/dashboard"
@@ -39,6 +33,7 @@ export default function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        <AuthModal />
       </BrowserRouter>
     </AuthProvider>
   );

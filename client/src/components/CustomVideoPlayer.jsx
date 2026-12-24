@@ -32,7 +32,6 @@ function formatTime(seconds) {
 
 export default function CustomVideoPlayer({
   movie,
-  token,
   onBack,
   initialTime = 0,
   onProgressUpdate,
@@ -491,11 +490,7 @@ export default function CustomVideoPlayer({
 
   const streamUrl =
     movie?._id && currentQuality
-      ? resolveMediaUrl(
-          `/api/movies/${movie._id}/stream/${currentQuality}${
-            token ? `?token=${encodeURIComponent(token)}` : ''
-          }`
-        )
+      ? resolveMediaUrl(`/api/movies/${movie._id}/stream/${currentQuality}`)
       : '';
 
   const playedPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;

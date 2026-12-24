@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Calendar, Clock, Eye, Keyboard, AlertCircle } from 'lucide-react';
+import { Calendar, Clock, Eye, Keyboard, AlertCircle, Plus, Check, ThumbsUp } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
@@ -11,7 +11,16 @@ import MovieDetailModal from '../components/MovieDetailModal';
 export default function Watch() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { token, watchProgress, saveWatchProgress } = useAuth();
+  const {
+    isAuthenticated,
+    myList,
+    likedMovies,
+    watchProgress,
+    toggleMyList,
+    toggleLikeMovie,
+    saveWatchProgress,
+    openAuthModal,
+  } = useAuth();
 
   const [movie, setMovie] = useState(null);
   const [relatedMovies, setRelatedMovies] = useState([]);
@@ -105,7 +114,6 @@ export default function Watch() {
           <>
             <CustomVideoPlayer
               movie={movie}
-              token={token}
               initialTime={initialTime}
               onProgressUpdate={(curr, dur) => saveWatchProgress(movie._id, curr, dur)}
               onBack={() => navigate('/')}
@@ -114,10 +122,68 @@ export default function Watch() {
             {/* Movie Details & Shortcut Legend */}
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 bg-[#1b1b1b] border border-white/10 rounded-xl p-6 space-y-4">
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
                     {movie.title}
                   </h1>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isAuthenticated) {
+                          openAuthModal({
+                            mode: 'login',
+                            reason: 'Sign in to add titles to your Watchlist.',
+                            onSuccess: () => toggleMyList(movie._id),
+                          });
+                          return;
+                        }
+                        toggleMyList(movie._id);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                        myList.includes(movie._id)
+                          ? 'bg-white text-black border-white'
+                          : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                      }`}
+                    >
+                      {myList.includes(movie._id) ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>In My List</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>My List</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isAuthenticated) {
+                          openAuthModal({
+                            mode: 'login',
+                            reason: 'Sign in to like movies and personalize your feed.',
+                            onSuccess: () => toggleLikeMovie(movie._id),
+                          });
+                          return;
+                        }
+                        toggleLikeMovie(movie._id);
+                      }}
+                      aria-label={likedMovies.includes(movie._id) ? 'Unlike movie' : 'Like movie'}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                        likedMovies.includes(movie._id)
+                          ? 'bg-[#E50914] text-white border-[#E50914]'
+                          : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
+                      }`}
+                    >
+                      <ThumbsUp className="w-3.5 h-3.5" />
+                      <span>{likedMovies.includes(movie._id) ? 'Liked' : 'Like'}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3 text-sm text-neutral-300">

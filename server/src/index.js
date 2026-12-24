@@ -12,7 +12,6 @@ import authRoutes from './routes/authRoutes.js';
 import movieRoutes from './routes/movieRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import uploadRoutes from './routes/uploadRoutes.js';
-import { protect } from './middleware/auth.js';
 import { streamVideoWithRange } from './utils/fileHelpers.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -56,8 +55,8 @@ app.use(
   })
 );
 
-// Protected HTTP Range streaming route for direct /uploads/videos/:filename requests
-app.get('/uploads/videos/:filename', protect, async (req, res, next) => {
+// Public HTTP Range streaming route for direct /uploads/videos/:filename requests (Guest Mode)
+app.get('/uploads/videos/:filename', async (req, res, next) => {
   try {
     const safeFilename = path.basename(req.params.filename);
     const absPath = path.resolve(VIDEOS_DIR, safeFilename);

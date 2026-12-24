@@ -12,11 +12,12 @@ import { protect } from '../middleware/auth.js';
 
 const router = express.Router();
 
-// Catalog browsing is open; watching/streaming and personal library actions require authentication
+// Catalog browsing, movie details, search, and video streaming are public (Guest Mode)
+// Watchlist, likes, and user watch progress remain strictly authenticated
 router.get('/', getMovies);
-router.get('/:id', protect, getMovieById);
-router.get('/:id/stream/:quality', protect, streamMovieQuality);
-router.post('/:id/view', protect, recordMovieView);
+router.get('/:id', getMovieById);
+router.get('/:id/stream/:quality', streamMovieQuality);
+router.post('/:id/view', recordMovieView);
 router.post('/:id/mylist', protect, toggleMyList);
 router.post('/:id/like', protect, toggleLikeMovie);
 router.post('/:id/progress', protect, saveWatchProgress);
