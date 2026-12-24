@@ -103,10 +103,10 @@ export default function Navbar({
           : 'bg-gradient-to-b from-black/90 via-black/50 to-transparent'
       }`}
     >
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 h-16 sm:h-[70px] flex items-center justify-between gap-3">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-8 h-14 sm:h-[70px] flex items-center justify-between gap-2 sm:gap-3 min-w-0">
         {/* Left: Brand Logo */}
         <Link to="/" onClick={() => onTabChange?.('home')} className="flex items-center gap-2 shrink-0 group">
-          <span className="font-display text-3xl sm:text-4xl tracking-wider text-[#E50914] group-hover:text-[#f40612] transition select-none">
+          <span className="font-display text-2xl sm:text-4xl tracking-wider text-[#E50914] group-hover:text-[#f40612] transition select-none">
             STREAMFLIX
           </span>
         </Link>
@@ -144,14 +144,14 @@ export default function Navbar({
           })}
         </nav>
 
-        {/* Right: Search, Categories Grid, Notifications Bell, Profile Dropdown */}
-        <div ref={navRightRef} className="flex items-center gap-1.5 sm:gap-2.5 relative">
+        {/* Right: Search, Categories Grid (sm+), Notifications Bell, Profile / Auth */}
+        <div ref={navRightRef} className="flex items-center gap-1 sm:gap-2.5 relative shrink-0">
           {/* Expandable Search */}
           {showSearch && (
             <div className="relative flex items-center">
               {searchOpen ? (
-                <div className="flex items-center bg-black/85 border border-white/30 focus-within:border-white rounded-full px-3 py-1.5 transition-all w-44 sm:w-64 shadow-lg">
-                  <Search className="w-4 h-4 text-neutral-300 shrink-0 mr-2" />
+                <div className="flex items-center bg-black/85 border border-white/30 focus-within:border-white rounded-full px-2.5 sm:px-3 py-1 sm:py-1.5 transition-all w-32 sm:w-64 shadow-lg">
+                  <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-neutral-300 shrink-0 mr-1.5 sm:mr-2" />
                   <input
                     ref={searchInputRef}
                     type="text"
@@ -162,10 +162,10 @@ export default function Navbar({
                         if (!searchQuery) setSearchOpen(false);
                       }
                     }}
-                    placeholder="Titles, genres, audio..."
+                    placeholder="Search..."
                     aria-label="Search movies"
                     autoFocus
-                    className="bg-transparent text-xs sm:text-sm text-white placeholder-neutral-400 outline-none w-full"
+                    className="bg-transparent text-xs sm:text-sm text-white placeholder-neutral-400 outline-none w-full min-w-0"
                   />
                   <button
                     type="button"
@@ -178,7 +178,7 @@ export default function Navbar({
                       }
                     }}
                     aria-label="Clear or close search"
-                    className="text-neutral-400 hover:text-white ml-1 cursor-pointer"
+                    className="text-neutral-400 hover:text-white ml-1 shrink-0 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -188,16 +188,16 @@ export default function Navbar({
                   type="button"
                   onClick={() => setSearchOpen(true)}
                   aria-label="Search"
-                  className="p-2 rounded-full text-neutral-200 hover:text-white hover:bg-white/15 transition cursor-pointer"
+                  className="p-1.5 sm:p-2 rounded-full text-neutral-200 hover:text-white hover:bg-white/15 transition cursor-pointer"
                 >
-                  <Search className="w-5 h-5" />
+                  <Search className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
                 </button>
               )}
             </div>
           )}
 
-          {/* Grid / Categories Popover */}
-          <div className="relative">
+          {/* Grid / Categories Popover (hidden on narrow mobile to keep top row uncrowded) */}
+          <div className="relative hidden sm:block">
             <button
               type="button"
               onClick={() => setOpenMenu((prev) => (prev === 'categories' ? null : 'categories'))}
@@ -323,22 +323,22 @@ export default function Navbar({
                 setOpenMenu((prev) => (prev === 'notifications' ? null : 'notifications'))
               }
               aria-label="Notifications"
-              className={`relative p-2 rounded-full transition cursor-pointer ${
+              className={`relative p-1.5 sm:p-2 rounded-full transition cursor-pointer ${
                 openMenu === 'notifications'
                   ? 'bg-white/20 text-white'
                   : 'text-neutral-200 hover:text-white hover:bg-white/15'
               }`}
             >
-              <Bell className="w-5 h-5" />
+              <Bell className="w-[18px] h-[18px] sm:w-5 sm:h-5" />
               {notificationCount > 0 && (
-                <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#E50914] text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-[#141414]">
+                <span className="absolute top-0.5 right-0.5 sm:top-1 sm:right-1 min-w-[15px] h-[15px] sm:min-w-[16px] sm:h-4 px-1 rounded-full bg-[#E50914] text-white text-[9px] sm:text-[10px] font-bold flex items-center justify-center ring-2 ring-[#141414]">
                   {notificationCount}
                 </span>
               )}
             </button>
 
             {openMenu === 'notifications' && (
-              <div className="absolute right-0 mt-2.5 w-80 bg-[#181818]/95 backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
+              <div className="absolute right-0 mt-2.5 w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181818]/95 backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
                 <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-neutral-300">
                     New Arrivals
@@ -458,14 +458,14 @@ export default function Navbar({
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setOpenMenu(null);
                   openAuthModal({ mode: 'login' });
                 }}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-3 sm:px-3.5 py-1.5 rounded-full bg-[#E50914] sm:bg-white/10 hover:bg-[#f40612] sm:hover:bg-white/20 border border-[#E50914] sm:border-white/20 text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
               >
                 <LogIn className="w-3.5 h-3.5 hidden sm:inline" />
                 <span>Sign In</span>
@@ -476,9 +476,9 @@ export default function Navbar({
                   setOpenMenu(null);
                   openAuthModal({ mode: 'signup' });
                 }}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 rounded-full bg-[#E50914] hover:bg-[#f40612] text-xs sm:text-sm font-semibold text-white shadow-md shadow-[#E50914]/25 transition cursor-pointer"
+                className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-4 py-1.5 rounded-full bg-[#E50914] hover:bg-[#f40612] text-sm font-semibold text-white shadow-md shadow-[#E50914]/25 transition cursor-pointer"
               >
-                <UserPlus className="w-3.5 h-3.5 hidden sm:inline" />
+                <UserPlus className="w-3.5 h-3.5" />
                 <span>Sign Up</span>
               </button>
             </div>
@@ -488,7 +488,7 @@ export default function Navbar({
 
       {/* Compact Mobile Pill Nav */}
       {location.pathname === '/' && (
-        <div className="md:hidden px-4 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="md:hidden px-3 sm:px-8 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x">
           {NAV_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -496,10 +496,10 @@ export default function Navbar({
                 key={tab.id}
                 type="button"
                 onClick={() => handleTabClick(tab.id)}
-                className={`shrink-0 px-3.5 py-1 rounded-full text-xs font-medium border transition ${
+                className={`whitespace-nowrap shrink-0 px-3.5 py-1 rounded-full text-xs font-medium border transition ${
                   isActive
                     ? 'bg-white text-black border-white font-semibold'
-                    : 'bg-black/40 text-neutral-200 border-white/20'
+                    : 'bg-black/45 text-neutral-200 border-white/20 hover:bg-white/10'
                 }`}
               >
                 {tab.label}

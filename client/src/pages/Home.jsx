@@ -196,8 +196,8 @@ export default function Home() {
         {/* Active Filter / Search Bar (when searching, filtering, or viewing Movies/Series/My List) */}
         {(isFiltering || activeTab === 'mylist') && (
           <section
-            className={`max-w-[1440px] mx-auto px-4 sm:px-8 relative z-20 ${
-              activeTab === 'mylist' ? 'pt-28 pb-4' : '-mt-8 mb-6'
+            className={`max-w-[1440px] mx-auto px-3 sm:px-8 relative z-20 ${
+              activeTab === 'mylist' ? 'pt-32 md:pt-28 pb-4' : 'mt-2 sm:-mt-8 mb-6'
             }`}
           >
             <div className="bg-[#1b1b1b]/95 backdrop-blur-md border border-white/10 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xl">
@@ -388,7 +388,7 @@ export default function Home() {
             </div>
           </section>
         ) : (
-          <div className="-mt-8 sm:-mt-16 relative z-20 space-y-6 sm:space-y-8">
+          <div className="mt-2 sm:-mt-10 md:-mt-16 relative z-20 space-y-5 sm:space-y-8">
             <MovieRow
               title="New on StreamFlix"
               movies={movies}

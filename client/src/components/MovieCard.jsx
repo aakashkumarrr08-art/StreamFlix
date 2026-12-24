@@ -181,7 +181,7 @@ export default function MovieCard({
             ? 'shrink-0 flex items-end'
             : fluid
             ? 'w-full'
-            : 'shrink-0 w-60 sm:w-64 md:w-72'
+            : 'shrink-0 w-[216px] sm:w-64 md:w-72'
         }`}
       >
         {isTop10 && <Top10RankNumber rank={rank} />}
@@ -189,7 +189,7 @@ export default function MovieCard({
         <div
           className={`relative overflow-hidden rounded-md bg-[#1c1c1c] border border-white/10 transition-transform duration-300 group-hover:brightness-110 shadow-lg ${
             isTop10
-              ? 'w-28 sm:w-32 md:w-36 aspect-[2/3] -ml-4 sm:-ml-5 z-10'
+              ? 'w-24 sm:w-32 md:w-36 aspect-[2/3] -ml-3 sm:-ml-5 z-10'
               : 'w-full aspect-video'
           }`}
         >
@@ -201,24 +201,24 @@ export default function MovieCard({
           />
 
           {/* Subtle Bottom Readability Gradient */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/30 to-transparent" />
 
           {/* Mini StreamFlix Brand Mark */}
-          <span className="absolute top-2 left-2.5 font-display text-lg leading-none text-[#E50914] font-black drop-shadow">
+          <span className="absolute top-1.5 sm:top-2 left-2 sm:left-2.5 font-display text-base sm:text-lg leading-none text-[#E50914] font-black drop-shadow">
             S
           </span>
 
           {/* Quality Pill Top-Right */}
           {movie.availableQualities?.includes('1080p') && (
-            <span className="absolute top-2 right-2 text-[9px] font-bold uppercase tracking-wider bg-black/70 border border-white/25 text-neutral-100 px-1.5 py-0.5 rounded">
+            <span className="absolute top-1.5 sm:top-2 right-2 text-[9px] font-bold uppercase tracking-wider bg-black/75 border border-white/25 text-neutral-100 px-1.5 py-0.5 rounded">
               HD
             </span>
           )}
 
           {/* Card Title & Pill Badge at Bottom */}
           <div
-            className={`absolute inset-x-0 px-2.5 flex flex-col gap-1 ${
-              progressPercent !== null ? 'bottom-2.5' : 'bottom-2'
+            className={`absolute inset-x-0 px-2 sm:px-2.5 flex flex-col gap-1 min-w-0 ${
+              progressPercent !== null ? 'bottom-2.5' : 'bottom-1.5 sm:bottom-2'
             }`}
           >
             <h3 className="text-xs sm:text-sm font-bold text-white truncate drop-shadow">
@@ -228,7 +228,7 @@ export default function MovieCard({
             {!isTop10 && (
               <div className="flex items-center gap-1.5">
                 <span
-                  className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-sm shadow ${
+                  className={`inline-block whitespace-nowrap text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-sm shadow ${
                     badgeTone === 'white'
                       ? 'bg-white text-[#141414]'
                       : 'bg-[#E50914] text-white'

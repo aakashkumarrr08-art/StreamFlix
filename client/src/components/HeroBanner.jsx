@@ -57,23 +57,23 @@ export default function HeroBanner({ movie, onMoreInfo }) {
   const maturityBadge = movie.maturityRating || 'U/A 16+';
 
   return (
-    <section className="relative min-h-[78vh] sm:min-h-[88vh] flex items-end pb-20 sm:pb-28 pt-28 overflow-hidden">
+    <section className="relative min-h-[70vh] sm:min-h-[82vh] md:min-h-[88vh] flex items-end pt-32 sm:pt-36 md:pt-28 pb-14 sm:pb-24 md:pb-28 overflow-hidden">
       {/* Full-Bleed Backdrop */}
       <div className="absolute inset-0">
         <img
           src={resolveMediaUrl(movie.posterPath)}
           alt={movie.title}
-          className="w-full h-full object-cover object-center scale-[1.03] filter brightness-[0.82]"
+          className="w-full h-full object-cover object-top sm:object-center scale-[1.02] filter brightness-[0.82]"
         />
         {/* Smooth Netflix-style multi-stop fade into #141414 */}
         <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/65 to-transparent" />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/35 to-black/40" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/45 to-black/60" />
         <div className="absolute bottom-0 inset-x-0 h-32 bg-gradient-to-t from-[#141414] to-transparent" />
       </div>
 
       {/* Left Content Overlay */}
-      <div className="relative z-10 max-w-[1440px] mx-auto w-full px-4 sm:px-8">
-        <div className="max-w-2xl space-y-3.5">
+      <div className="relative z-10 max-w-[1440px] mx-auto w-full px-3 sm:px-8">
+        <div className="max-w-2xl space-y-3 sm:space-y-3.5">
           {/* StreamFlix Film/Series Emblem */}
           <div className="flex items-center gap-2">
             <span className="font-display text-2xl sm:text-3xl leading-none text-[#E50914] font-black">
@@ -85,7 +85,7 @@ export default function HeroBanner({ movie, onMoreInfo }) {
           </div>
 
           {/* Large Stylized Movie Title */}
-          <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tight text-white drop-shadow-2xl leading-[1.02] uppercase">
+          <h1 className="text-3xl sm:text-5xl lg:text-7xl font-black tracking-tight text-white drop-shadow-2xl leading-[1.05] sm:leading-[1.02] uppercase">
             {movie.title}
           </h1>
 

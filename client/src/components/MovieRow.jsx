@@ -25,9 +25,9 @@ export default function MovieRow({
   };
 
   return (
-    <section className="relative group/row py-2">
-      <div className="flex items-center justify-between mb-2.5 px-4 sm:px-8 max-w-[1440px] mx-auto">
-        <h2 className="text-base sm:text-xl font-bold text-white tracking-tight flex items-center gap-2">
+    <section className="relative group/row py-1.5 sm:py-2">
+      <div className="flex items-center justify-between mb-2 sm:mb-2.5 px-3 sm:px-8 max-w-[1440px] mx-auto">
+        <h2 className="text-sm sm:text-xl font-bold text-white tracking-tight flex items-center gap-2">
           {title}
         </h2>
       </div>
@@ -44,8 +44,8 @@ export default function MovieRow({
 
         <div
           ref={rowRef}
-          className={`flex overflow-x-auto no-scrollbar px-4 sm:px-8 py-2 scroll-smooth ${
-            variant === 'top10' ? 'gap-6 sm:gap-8' : 'gap-3 sm:gap-3.5'
+          className={`flex overflow-x-auto no-scrollbar touch-pan-x px-3 sm:px-8 py-1.5 sm:py-2 scroll-smooth ${
+            variant === 'top10' ? 'gap-4 sm:gap-8' : 'gap-2.5 sm:gap-3.5'
           }`}
         >
           {movies.map((movie, index) => {
