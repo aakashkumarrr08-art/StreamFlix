@@ -65,11 +65,16 @@ async function safeCleanupPath(ffmpeg, path, isMount = false) {
 
 /**
  * Inspects a selected video file in-browser via single-threaded ffmpeg.wasm:
+ * - Checks video stream codec & pixel format (detecting HEVC / H.265 / 10-bit yuv420p10le
+ *   which play with a black video screen on mobile Android browsers).
  * - If MP4 container with stereo/mono AAC audio (or no audio), skips conversion.
  * - Otherwise (MKV, EAC3, AC3, DTS, multi-channel), copies video stream (-c:v copy)
  *   and transcodes audio to stereo AAC 192k (-c:a aac -ac 2 -b:a 192k) into an MP4 File.
  */
-export function prepareVideoForBrowserUpload(file, { onStatus } = {}) {
+export function prepareVideoForBrowserUpload(
+  file,
+  { onStatus, allowIncompatibleVideo = false } = {}
+) {
   return enqueueFFmpegTask(async () => {
     onStatus?.({ stage: 'loading', percent: 0 });
     const ffmpeg = await getFFmpegInstance();
@@ -115,7 +120,7 @@ export function prepareVideoForBrowserUpload(file, { onStatus } = {}) {
           '-v',
           'error',
           '-show_entries',
-          'stream=index,codec_type,codec_name,channels',
+          'stream=index,codec_type,codec_name,profile,pix_fmt,channels',
           '-show_entries',
           'format=format_name',
           '-of',
@@ -141,6 +146,30 @@ export function prepareVideoForBrowserUpload(file, { onStatus } = {}) {
       const videoStream = streams.find((s) => s.codec_type === 'video');
       const audioStream = streams.find((s) => s.codec_type === 'audio');
 
+      const videoCodec = (videoStream?.codec_name || '').toLowerCase();
+      const videoPixFmt = (videoStream?.pix_fmt || '').toLowerCase();
+      const videoProfile = (videoStream?.profile || '').toLowerCase();
+      const isHevc = videoCodec === 'hevc' || videoCodec === 'h265';
+      const isTenBit =
+        videoPixFmt.includes('10le') ||
+        videoPixFmt.includes('10be') ||
+        videoProfile.includes('main 10') ||
+        videoProfile.includes('high 10');
+      const isNonH264 = Boolean(videoCodec) && videoCodec !== 'h264' && ext !== 'webm';
+
+      if (!allowIncompatibleVideo && videoStream && (isHevc || isTenBit || isNonH264)) {
+        const codecLabel = `${videoCodec.toUpperCase() || 'UNKNOWN'}${
+          videoPixFmt ? ` (${videoPixFmt})` : ''
+        }`;
+        const warnErr = new Error(
+          `Incompatible video codec detected: ${codecLabel}. Mobile browsers (Brave/Chrome Android) show a black screen for HEVC / 10-bit streams. Run ~/Desktop/fix_movie.command first to convert to 8-bit H.264.`
+        );
+        warnErr.code = 'INCOMPATIBLE_VIDEO_CODEC';
+        warnErr.videoCodec = videoCodec;
+        warnErr.videoPixFmt = videoPixFmt;
+        throw warnErr;
+      }
+
       const audioCodec = (audioStream?.codec_name || '').toLowerCase();
       const audioChannels = Number(audioStream?.channels) || 2;
       const isMp4Container =
@@ -155,11 +184,15 @@ export function prepareVideoForBrowserUpload(file, { onStatus } = {}) {
           stage: 'skipped',
           percent: 100,
           originalCodec: audioCodec || 'none',
+          videoCodec,
+          videoPixFmt,
         });
         return {
           file,
           converted: false,
           originalCodec: audioCodec || 'none',
+          videoCodec,
+          videoPixFmt,
         };
       }
 

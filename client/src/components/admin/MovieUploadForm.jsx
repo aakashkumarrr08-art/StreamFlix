@@ -219,8 +219,12 @@ export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }
     }
   };
 
-  // Check audio via ffmpeg.wasm (<= 1.5 GB) then upload directly to Cloudflare R2
-  const startVideoUploadToR2 = async (quality, file, { skipWasm = false } = {}) => {
+  // Check audio & video codecs via ffmpeg.wasm (<= 1.5 GB) then upload directly to Cloudflare R2
+  const startVideoUploadToR2 = async (
+    quality,
+    file,
+    { skipWasm = false, allowIncompatibleVideo = false } = {}
+  ) => {
     if (!file) {
       setVideoUploads((prev) => ({
         ...prev,
@@ -264,6 +268,7 @@ export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }
 
       try {
         const result = await prepareVideoForBrowserUpload(file, {
+          allowIncompatibleVideo,
           onStatus: ({ stage, percent, originalCodec: codec }) => {
             setVideoUploads((prev) => ({
               ...prev,
@@ -281,6 +286,18 @@ export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }
         converted = result.converted;
         originalCodec = result.originalCodec;
       } catch (err) {
+        if (err?.code === 'INCOMPATIBLE_VIDEO_CODEC') {
+          setVideoUploads((prev) => ({
+            ...prev,
+            [quality]: {
+              ...prev[quality],
+              status: 'codec_warning',
+              fromWasmError: false,
+              error: err.message,
+            },
+          }));
+          return;
+        }
         setVideoUploads((prev) => ({
           ...prev,
           [quality]: {
@@ -1086,7 +1103,7 @@ export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }
                               {slot.stage === 'loading'
                                 ? 'Loading FFmpeg...'
                                 : slot.stage === 'probing'
-                                ? 'Checking audio...'
+                                ? 'Checking video & audio...'
                                 : `Optimizing audio for browsers... ${slot.percent}%`}
                             </span>
                           )}
@@ -1101,10 +1118,10 @@ export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }
                               {slot.converted ? 'AAC Fixed & R2 Ready ✓' : 'Uploaded to R2 ✓'}
                             </span>
                           )}
-                          {slot.status === 'size_warning' && (
+                          {(slot.status === 'size_warning' || slot.status === 'codec_warning') && (
                             <span className="text-amber-300 font-semibold inline-flex items-center gap-1">
                               <AlertTriangle className="w-3 h-3" />
-                              &gt; 1.5 GB
+                              {slot.status === 'codec_warning' ? 'HEVC / 10-bit' : '> 1.5 GB'}
                             </span>
                           )}
                           {slot.status === 'error' && (
@@ -1126,6 +1143,39 @@ export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }
                                 }%`,
                               }}
                             />
+                          </div>
+                        )}
+
+                        {slot.status === 'codec_warning' && (
+                          <div className="bg-amber-500/15 border border-amber-500/40 rounded-lg p-2.5 space-y-2 text-[11px] text-amber-100">
+                            <p>{slot.error}</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const fname = slot.file.name;
+                                  startVideoUploadToR2(quality, null);
+                                  if (qualityRefs[quality].current) {
+                                    qualityRefs[quality].current.value = '';
+                                  }
+                                  setLocalConvertHintFile(fname);
+                                }}
+                                className="bg-white/15 hover:bg-white/25 text-white font-semibold px-2.5 py-1 rounded cursor-pointer"
+                              >
+                                Cancel &amp; Fix Locally
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  startVideoUploadToR2(quality, slot.file, {
+                                    allowIncompatibleVideo: true,
+                                  })
+                                }
+                                className="bg-[#E50914] hover:bg-[#f40612] text-white font-semibold px-2.5 py-1 rounded cursor-pointer"
+                              >
+                                Upload Anyway
+                              </button>
+                            </div>
                           </div>
                         )}
 
@@ -1201,17 +1251,18 @@ export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }
             {localConvertHintFile && (
               <div className="mt-3 bg-amber-500/10 border border-amber-500/35 rounded-lg p-3.5 text-xs text-amber-100 space-y-2">
                 <p className="font-semibold">
-                  Convert <span className="text-white">{localConvertHintFile}</span> locally with FFmpeg to keep 1080p video lossless and convert audio to AAC:
+                  Convert <span className="text-white">{localConvertHintFile}</span> locally with{' '}
+                  <code className="text-amber-200">~/Desktop/fix_movie.command</code> (or FFmpeg below) to convert HEVC/10-bit video to mobile-safe 8-bit H.264 + AAC:
                 </p>
                 <div className="flex items-center justify-between gap-2 bg-black/60 border border-white/15 rounded px-3 py-2 font-mono text-[11px] text-neutral-200 overflow-x-auto">
                   <span className="whitespace-nowrap">
-                    {`ffmpeg -i "${localConvertHintFile}" -c:v copy -c:a aac -ac 2 -b:a 192k -movflags +faststart fixed.mp4`}
+                    {`ffmpeg -i "${localConvertHintFile}" -c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p -profile:v high -level 4.1 -c:a aac -b:a 128k -movflags +faststart fixed.mp4`}
                   </span>
                   <button
                     type="button"
                     onClick={() => {
                       navigator.clipboard?.writeText(
-                        `ffmpeg -i "${localConvertHintFile}" -c:v copy -c:a aac -ac 2 -b:a 192k -movflags +faststart fixed.mp4`
+                        `ffmpeg -i "${localConvertHintFile}" -c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p -profile:v high -level 4.1 -c:a aac -b:a 128k -movflags +faststart fixed.mp4`
                       );
                       setCopiedCmd(true);
                       setTimeout(() => setCopiedCmd(false), 2000);

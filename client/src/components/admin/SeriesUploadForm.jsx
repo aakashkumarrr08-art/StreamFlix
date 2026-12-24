@@ -216,7 +216,7 @@ export default function SeriesUploadForm({ onSeriesUploaded, existingSeries = []
     seasonIdx,
     epIdx,
     file,
-    { skipWasm = false } = {}
+    { skipWasm = false, allowIncompatibleVideo = false } = {}
   ) => {
     if (!file) {
       updateEpisodeInList(isAppend, seasonIdx, epIdx, (ep) => ({
@@ -251,6 +251,7 @@ export default function SeriesUploadForm({ onSeriesUploaded, existingSeries = []
 
       try {
         const result = await prepareVideoForBrowserUpload(file, {
+          allowIncompatibleVideo,
           onStatus: ({ stage, percent }) => {
             updateEpisodeInList(isAppend, seasonIdx, epIdx, (ep) => ({
               ...ep,
@@ -266,6 +267,18 @@ export default function SeriesUploadForm({ onSeriesUploaded, existingSeries = []
         fileToUpload = result.file;
         converted = result.converted;
       } catch (err) {
+        if (err?.code === 'INCOMPATIBLE_VIDEO_CODEC') {
+          updateEpisodeInList(isAppend, seasonIdx, epIdx, (ep) => ({
+            ...ep,
+            videoUpload: {
+              ...ep.videoUpload,
+              status: 'codec_warning',
+              fromWasmError: false,
+              error: err.message,
+            },
+          }));
+          return;
+        }
         updateEpisodeInList(isAppend, seasonIdx, epIdx, (ep) => ({
           ...ep,
           videoUpload: {
@@ -685,10 +698,11 @@ export default function SeriesUploadForm({ onSeriesUploaded, existingSeries = []
                           {ep.videoUpload.converted ? 'AAC Fixed & R2 ✓' : 'R2 Ready ✓'}
                         </span>
                       )}
-                      {ep.videoUpload.status === 'size_warning' && (
+                      {(ep.videoUpload.status === 'size_warning' ||
+                        ep.videoUpload.status === 'codec_warning') && (
                         <span className="text-amber-300 font-semibold shrink-0 inline-flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
-                          &gt;1.5GB
+                          {ep.videoUpload.status === 'codec_warning' ? 'HEVC / 10-bit' : '>1.5GB'}
                         </span>
                       )}
                       {ep.videoUpload.status === 'error' && (
@@ -705,6 +719,36 @@ export default function SeriesUploadForm({ onSeriesUploaded, existingSeries = []
                           }`}
                           style={{ width: `${ep.videoUpload.percent || 10}%` }}
                         />
+                      </div>
+                    )}
+
+                    {ep.videoUpload.status === 'codec_warning' && (
+                      <div className="bg-amber-500/15 border border-amber-500/40 rounded-lg p-2 space-y-1.5 text-[11px] text-amber-100">
+                        <p>{ep.videoUpload.error}</p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleEpisodeVideoUpload(isAppend, seasonIdx, epIdx, null)}
+                            className="bg-white/15 hover:bg-white/25 text-white font-semibold px-2.5 py-1 rounded cursor-pointer"
+                          >
+                            Cancel &amp; Fix Locally
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleEpisodeVideoUpload(
+                                isAppend,
+                                seasonIdx,
+                                epIdx,
+                                ep.videoUpload.file,
+                                { allowIncompatibleVideo: true }
+                              )
+                            }
+                            className="bg-[#E50914] text-white font-semibold px-2.5 py-1 rounded cursor-pointer"
+                          >
+                            Upload Anyway
+                          </button>
+                        </div>
                       </div>
                     )}
 

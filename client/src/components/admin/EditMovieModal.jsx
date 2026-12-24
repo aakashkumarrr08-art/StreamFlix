@@ -95,7 +95,11 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     }
   };
 
-  const handleVideoUpload = async (quality, file, { skipWasm = false } = {}) => {
+  const handleVideoUpload = async (
+    quality,
+    file,
+    { skipWasm = false, allowIncompatibleVideo = false } = {}
+  ) => {
     if (!file) {
       setVideoUploads((prev) => ({ ...prev, [quality]: { ...EMPTY_SLOT } }));
       return;
@@ -121,6 +125,7 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
 
       try {
         const res = await prepareVideoForBrowserUpload(file, {
+          allowIncompatibleVideo,
           onStatus: ({ stage, percent }) => {
             setVideoUploads((prev) => ({
               ...prev,
@@ -136,6 +141,19 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
         fileToUpload = res.file;
         converted = res.converted;
       } catch (err) {
+        if (err?.code === 'INCOMPATIBLE_VIDEO_CODEC') {
+          setVideoUploads((prev) => ({
+            ...prev,
+            [quality]: {
+              ...EMPTY_SLOT,
+              file,
+              status: 'codec_warning',
+              fromWasmError: false,
+              error: err.message,
+            },
+          }));
+          return;
+        }
         setVideoUploads((prev) => ({
           ...prev,
           [quality]: {
@@ -555,7 +573,7 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                               ? slot.stage === 'loading'
                                 ? 'Loading FFmpeg...'
                                 : slot.stage === 'probing'
-                                ? 'Checking audio...'
+                                ? 'Checking video & audio...'
                                 : 'Optimizing audio...'
                               : 'Uploading to R2...'}
                           </span>
@@ -574,6 +592,30 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                               }%`,
                             }}
                           />
+                        </div>
+                      </div>
+                    )}
+
+                    {slot.status === 'codec_warning' && (
+                      <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[10px] text-amber-100">
+                        <p>{slot.error}</p>
+                        <div className="flex gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => handleVideoUpload(q, null)}
+                            className="bg-white/15 text-white px-2 py-0.5 rounded font-semibold cursor-pointer"
+                          >
+                            Cancel &amp; Fix Locally
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleVideoUpload(q, slot.file, { allowIncompatibleVideo: true })
+                            }
+                            className="bg-[#E50914] text-white px-2 py-0.5 rounded font-semibold cursor-pointer"
+                          >
+                            Upload Anyway
+                          </button>
                         </div>
                       </div>
                     )}
