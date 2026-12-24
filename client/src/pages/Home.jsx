@@ -118,63 +118,38 @@ export default function Home() {
       .slice(0, 8);
   }, [isAuthenticated, movies, watchProgress]);
 
-  // Curated and genre rows: only shown when catalog has enough titles so small catalogs don't duplicate
-  const curatedCatalogRows = useMemo(() => {
-    if (movies.length < 4) {
-      return {
-        exciting: [],
-        indian: [],
-        top10: [],
-        byGenre: {},
-      };
-    }
-
-    const getSignature = (list) => list.map((m) => m._id).join(',');
-    const seenSignatures = new Set([getSignature(movies)]);
-
+  // Curated Netflix/NetMirror-style rows computed from MongoDB movies
+  const excitingMovies = useMemo(() => {
     const excitingTags = new Set(['Action', 'Thriller', 'Sci-Fi', 'Adventure', 'Crime']);
-    const excitingMatched = movies.filter((m) =>
+    const matched = movies.filter((m) =>
       m.genres?.some((g) => excitingTags.has(g))
     );
-    let exciting = [];
-    if (excitingMatched.length >= 2 && !seenSignatures.has(getSignature(excitingMatched))) {
-      exciting = excitingMatched;
-      seenSignatures.add(getSignature(excitingMatched));
-    }
+    return matched.length > 0 ? matched : movies;
+  }, [movies]);
 
+  const indianAwardMovies = useMemo(() => {
     const indianTags = new Set(['Hindi', 'Tamil', 'Telugu']);
-    const indianMatched = movies.filter(
+    const matched = movies.filter(
       (m) =>
         m.languages?.some((l) => indianTags.has(l)) ||
         m.genres?.some((g) => ['Drama', 'Crime', 'Thriller'].includes(g))
     );
-    let indian = [];
-    if (indianMatched.length >= 2 && !seenSignatures.has(getSignature(indianMatched))) {
-      indian = indianMatched;
-      seenSignatures.add(getSignature(indianMatched));
-    }
+    return matched.length > 0 ? matched : movies;
+  }, [movies]);
 
-    const top10 =
-      movies.length >= 5
-        ? [...movies]
-            .sort(
-              (a, b) =>
-                (b.views || 0) - (a.views || 0) ||
-                (b.featured ? 1 : 0) - (a.featured ? 1 : 0)
-            )
-            .slice(0, 10)
-        : [];
+  const top10Movies = useMemo(() => {
+    return [...movies]
+      .sort((a, b) => (b.views || 0) - (a.views || 0) || (b.featured ? 1 : 0) - (a.featured ? 1 : 0))
+      .slice(0, 10);
+  }, [movies]);
 
-    const byGenre = {};
+  const moviesByGenre = useMemo(() => {
+    const grouped = {};
     for (const genre of genres) {
       const list = movies.filter((m) => m.genres?.includes(genre));
-      if (list.length >= 2 && !seenSignatures.has(getSignature(list))) {
-        seenSignatures.add(getSignature(list));
-        byGenre[genre] = list;
-      }
+      if (list.length > 0) grouped[genre] = list;
     }
-
-    return { exciting, indian, top10, byGenre };
+    return grouped;
   }, [movies, genres]);
 
   const myListMovies = useMemo(() => {
@@ -434,36 +409,30 @@ export default function Home() {
               />
             )}
 
-            {curatedCatalogRows.exciting.length > 0 && (
-              <MovieRow
-                title="Exciting Movies"
-                movies={curatedCatalogRows.exciting}
-                badgeText="Recently added"
-                badgeTone="red"
-                onMoreInfo={(item) => setDetailMovie(item)}
-              />
-            )}
+            <MovieRow
+              title="Exciting Movies"
+              movies={excitingMovies}
+              badgeText="Recently added"
+              badgeTone="red"
+              onMoreInfo={(item) => setDetailMovie(item)}
+            />
 
-            {curatedCatalogRows.indian.length > 0 && (
-              <MovieRow
-                title="Award-winning Indian Movies"
-                movies={curatedCatalogRows.indian}
-                badgeText="Watch Now"
-                badgeTone="red"
-                onMoreInfo={(item) => setDetailMovie(item)}
-              />
-            )}
+            <MovieRow
+              title="Award-winning Indian Movies"
+              movies={indianAwardMovies}
+              badgeText="Watch Now"
+              badgeTone="red"
+              onMoreInfo={(item) => setDetailMovie(item)}
+            />
 
-            {curatedCatalogRows.top10.length > 0 && (
-              <MovieRow
-                title="Top 10 Movies Today"
-                movies={curatedCatalogRows.top10}
-                variant="top10"
-                onMoreInfo={(item) => setDetailMovie(item)}
-              />
-            )}
+            <MovieRow
+              title="Top 10 Movies Today"
+              movies={top10Movies}
+              variant="top10"
+              onMoreInfo={(item) => setDetailMovie(item)}
+            />
 
-            {Object.entries(curatedCatalogRows.byGenre).map(([genre, genreMovies]) => (
+            {Object.entries(moviesByGenre).map(([genre, genreMovies]) => (
               <MovieRow
                 key={genre}
                 title={`${genre} Movies`}
