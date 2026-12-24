@@ -224,10 +224,15 @@ export default function MovieTable({ movies, loading, onEdit, onDelete }) {
                         className="w-11 h-16 object-cover rounded border border-white/15 shrink-0 bg-neutral-900"
                       />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-white truncate max-w-[200px]">
                             {movie.title}
                           </span>
+                          {(movie.type || movie.categoryType) === 'series' && (
+                            <span className="text-[10px] font-bold uppercase bg-sky-500/20 text-sky-300 border border-sky-500/30 px-1.5 py-0.5 rounded">
+                              TV Series
+                            </span>
+                          )}
                           {movie.featured && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded">
                               <Star className="w-2.5 h-2.5 fill-current" />
@@ -275,14 +280,20 @@ export default function MovieTable({ movies, loading, onEdit, onDelete }) {
 
                   <td className="py-3.5 px-4">
                     <div className="flex flex-wrap gap-1 items-center">
-                      {movie.availableQualities?.map((q) => (
-                        <span
-                          key={q}
-                          className="text-[11px] font-bold bg-[#E50914]/20 border border-[#E50914]/40 text-red-200 px-2 py-0.5 rounded"
-                        >
-                          {q}
+                      {(movie.type || movie.categoryType) === 'series' ? (
+                        <span className="text-[11px] font-bold bg-sky-500/20 border border-sky-500/40 text-sky-200 px-2 py-0.5 rounded">
+                          {movie.seasons?.length || 0} Season{(movie.seasons?.length || 0) === 1 ? '' : 's'}
                         </span>
-                      ))}
+                      ) : (
+                        movie.availableQualities?.map((q) => (
+                          <span
+                            key={q}
+                            className="text-[11px] font-bold bg-[#E50914]/20 border border-[#E50914]/40 text-red-200 px-2 py-0.5 rounded"
+                          >
+                            {q}
+                          </span>
+                        ))
+                      )}
                       {movie.transcoding && (
                         <span className="text-[10px] font-semibold bg-amber-500/20 border border-amber-500/40 text-amber-300 px-2 py-0.5 rounded animate-pulse">
                           Generating lower qualities...

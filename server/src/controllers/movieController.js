@@ -15,8 +15,17 @@ function getAvailableQualities(videoQualities = {}) {
   return VALID_QUALITIES.filter((q) => Boolean(videoQualities?.[q]));
 }
 
+function getEpisodeQualities(videoQualities = {}, fallbackVideoUrl = null) {
+  const quals = getAvailableQualities(videoQualities);
+  if (quals.length > 0) return quals;
+  return fallbackVideoUrl ? ['720p'] : [];
+}
+
 function serializeCatalogMovie(movie) {
-  return {
+  const contentType =
+    movie.type === 'series' || movie.categoryType === 'series' ? 'series' : 'movie';
+
+  const base = {
     _id: movie._id,
     title: movie.title,
     description: movie.description,
@@ -26,7 +35,8 @@ function serializeCatalogMovie(movie) {
     posterPath: movie.posterPath,
     availableQualities: getAvailableQualities(movie.videoQualities),
     featured: Boolean(movie.featured),
-    categoryType: movie.categoryType || 'movie',
+    type: contentType,
+    categoryType: contentType,
     languages:
       Array.isArray(movie.languages) && movie.languages.length > 0
         ? movie.languages
@@ -35,41 +45,54 @@ function serializeCatalogMovie(movie) {
     views: movie.views || 0,
     createdAt: movie.createdAt,
   };
+
+  if (contentType === 'series') {
+    base.backdropUrl = movie.backdropUrl || null;
+    base.seasons = Array.isArray(movie.seasons) ? movie.seasons : [];
+  }
+
+  return base;
 }
 
 export async function getMovies(req, res) {
   try {
     const { search = '', genre = '', language = '', type = '', featured } = req.query;
-    const filter = {};
+    const andClauses = [];
 
     const trimmedSearch = String(search).trim();
     if (trimmedSearch) {
       const regex = new RegExp(escapeRegex(trimmedSearch), 'i');
-      filter.$or = [
-        { title: regex },
-        { description: regex },
-        { genres: regex },
-        { languages: regex },
-      ];
+      andClauses.push({
+        $or: [
+          { title: regex },
+          { description: regex },
+          { genres: regex },
+          { languages: regex },
+        ],
+      });
     }
 
     const trimmedGenre = String(genre).trim();
     if (trimmedGenre && trimmedGenre.toLowerCase() !== 'all') {
-      filter.genres = new RegExp(`^${escapeRegex(trimmedGenre)}$`, 'i');
+      andClauses.push({ genres: new RegExp(`^${escapeRegex(trimmedGenre)}$`, 'i') });
     }
 
     const trimmedLanguage = String(language).trim();
     if (trimmedLanguage && trimmedLanguage.toLowerCase() !== 'all') {
-      filter.languages = new RegExp(`^${escapeRegex(trimmedLanguage)}$`, 'i');
+      andClauses.push({ languages: new RegExp(`^${escapeRegex(trimmedLanguage)}$`, 'i') });
     }
 
-    if (type === 'movie' || type === 'series') {
-      filter.categoryType = type;
+    if (type === 'series') {
+      andClauses.push({ $or: [{ type: 'series' }, { categoryType: 'series' }] });
+    } else if (type === 'movie') {
+      andClauses.push({ $nor: [{ type: 'series' }, { categoryType: 'series' }] });
     }
 
     if (featured === 'true') {
-      filter.featured = true;
+      andClauses.push({ featured: true });
     }
+
+    const filter = andClauses.length > 0 ? { $and: andClauses } : {};
 
     const [movies, allGenres, allLanguages, explicitFeatured, latestFallback] = await Promise.all([
       Movie.find(filter).sort({ createdAt: -1 }).lean(),
@@ -162,9 +185,42 @@ export async function streamMovieQuality(req, res) {
       return res.status(404).json({ message: 'Movie not found.' });
     }
 
-    const storedPath = movie.videoQualities?.[quality];
+    let storedPath = null;
+    const seasonParam = Number(req.query?.season);
+    const episodeParam = Number(req.query?.episode);
+
+    if (
+      Number.isInteger(seasonParam) &&
+      seasonParam >= 1 &&
+      Number.isInteger(episodeParam) &&
+      episodeParam >= 1
+    ) {
+      const targetSeason = (movie.seasons || []).find(
+        (s) => Number(s.seasonNumber) === seasonParam
+      );
+      const targetEpisode = (targetSeason?.episodes || []).find(
+        (ep) => Number(ep.episodeNumber) === episodeParam
+      );
+
+      if (!targetEpisode) {
+        return res
+          .status(404)
+          .json({ message: `Season ${seasonParam} Episode ${episodeParam} was not found.` });
+      }
+
+      storedPath =
+        targetEpisode.videoQualities?.[quality] ||
+        targetEpisode.videoUrl ||
+        targetEpisode.videoQualities?.['1080p'] ||
+        targetEpisode.videoQualities?.['720p'] ||
+        targetEpisode.videoQualities?.['480p'] ||
+        null;
+    } else {
+      storedPath = movie.videoQualities?.[quality];
+    }
+
     if (!storedPath) {
-      return res.status(404).json({ message: `${quality} stream is not available for this movie.` });
+      return res.status(404).json({ message: `${quality} stream is not available for this title.` });
     }
 
     if (isRemoteUrl(storedPath)) {

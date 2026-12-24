@@ -30,14 +30,28 @@ function formatTime(seconds) {
   return `${mins}:${pad(secs)}`;
 }
 
+function resolveQualityMap(movie, episode) {
+  if (!episode) {
+    return movie?.videoQualities || {};
+  }
+  const epQualities = episode.videoQualities || {};
+  if (['1080p', '720p', '480p'].some((q) => Boolean(epQualities[q]))) {
+    return epQualities;
+  }
+  return episode.videoUrl ? { '1080p': episode.videoUrl } : {};
+}
+
 export default function CustomVideoPlayer({
   movie,
+  seasonNumber = null,
+  episode = null,
   onBack,
   initialTime = 0,
   onProgressUpdate,
 }) {
+  const effectiveQualities = resolveQualityMap(movie, episode);
   const availableQualities = ['1080p', '720p', '480p'].filter((q) =>
-    Boolean(movie?.videoQualities?.[q])
+    Boolean(effectiveQualities?.[q])
   );
   const defaultQuality = availableQualities[0] || '720p';
 
@@ -108,11 +122,15 @@ export default function CustomVideoPlayer({
     };
   }, [resetHideTimer]);
 
-  // Reset default quality if movie changes
+  // Reset default quality when movie or series episode changes
   useEffect(() => {
+    const qualitiesMap = resolveQualityMap(movie, episode);
     const qualities = ['1080p', '720p', '480p'].filter((q) =>
-      Boolean(movie?.videoQualities?.[q])
+      Boolean(qualitiesMap?.[q])
     );
+    pendingSwitchRef.current = null;
+    setIsPlaying(false);
+    setIsBuffering(false);
     setCurrentQuality(qualities[0] || '720p');
     setCurrentTime(0);
     setDuration(0);
@@ -120,9 +138,10 @@ export default function CustomVideoPlayer({
     setPlaybackSpeed(1);
     setAutoMutedForSpeed(false);
     setVideoError('');
+    setIsSwitchingQuality(false);
     appliedInitialTimeRef.current = false;
     lastSavedProgressRef.current = 0;
-  }, [movie?._id]);
+  }, [movie?._id, seasonNumber, episode?.episodeNumber]);
 
   // Sync fullscreen state with standard, WebKit, and iOS <video> events
   useEffect(() => {
@@ -515,9 +534,16 @@ export default function CustomVideoPlayer({
     }
   };
 
+  const episodeQuery =
+    seasonNumber && episode?.episodeNumber
+      ? `?season=${encodeURIComponent(seasonNumber)}&episode=${encodeURIComponent(
+          episode.episodeNumber
+        )}`
+      : '';
+
   const streamUrl =
     movie?._id && currentQuality
-      ? resolveMediaUrl(`/api/movies/${movie._id}/stream/${currentQuality}`)
+      ? resolveMediaUrl(`/api/movies/${movie._id}/stream/${currentQuality}${episodeQuery}`)
       : '';
 
   const playedPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
@@ -599,7 +625,7 @@ export default function CustomVideoPlayer({
       <video
         ref={videoRef}
         src={streamUrl}
-        poster={resolveMediaUrl(movie?.posterPath)}
+        poster={resolveMediaUrl(episode?.thumbnailUrl || movie?.backdropUrl || movie?.posterPath)}
         playsInline
         preload="metadata"
         onClick={togglePlay}
@@ -647,7 +673,9 @@ export default function CustomVideoPlayer({
           )}
           <div className="min-w-0">
             <h2 className="text-sm sm:text-xl font-bold text-white truncate">
-              {movie?.title}
+              {episode && seasonNumber
+                ? `${movie?.title} • S${seasonNumber} E${episode.episodeNumber}: ${episode.title}`
+                : movie?.title}
             </h2>
             <p className="text-[11px] sm:text-xs text-neutral-300 flex items-center gap-1.5 sm:gap-2">
               <span>{currentQuality}</span>
@@ -899,14 +927,15 @@ export default function CustomVideoPlayer({
                   </div>
                   <div className="py-1">
                     {(['1080p', '720p', '480p']).map((quality) => {
-                      const isAvailable = Boolean(movie?.videoQualities?.[quality]);
+                      const isAvailable = Boolean(effectiveQualities?.[quality]);
                       const active = currentQuality === quality && isAvailable;
                       const isLowerPending =
+                        !episode &&
                         !isAvailable &&
                         (Boolean(movie?.transcoding) ||
-                          (quality === '720p' && Boolean(movie?.videoQualities?.['1080p'])) ||
+                          (quality === '720p' && Boolean(effectiveQualities?.['1080p'])) ||
                           (quality === '480p' &&
-                            Boolean(movie?.videoQualities?.['1080p'] || movie?.videoQualities?.['720p'])));
+                            Boolean(effectiveQualities?.['1080p'] || effectiveQualities?.['720p'])));
 
                       return (
                         <button

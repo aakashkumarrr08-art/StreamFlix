@@ -125,8 +125,13 @@ export default function AdminDashboard() {
           </div>
         </section>
 
-        {/* Movie Upload Form */}
-        <MovieUploadForm onMovieUploaded={fetchDashboardData} />
+        {/* Movie / TV Series Upload Form */}
+        <MovieUploadForm
+          onMovieUploaded={fetchDashboardData}
+          existingSeries={movies.filter(
+            (item) => (item.type || item.categoryType) === 'series'
+          )}
+        />
 
         {/* Movie Management Table */}
         <MovieTable

@@ -70,7 +70,10 @@ function canTranscodeMissingVariants(videoQualities) {
 
 function serializeAdminMovie(movie) {
   const qualities = ['480p', '720p', '1080p'].filter((q) => Boolean(movie.videoQualities?.[q]));
-  return {
+  const contentType =
+    movie.type === 'series' || movie.categoryType === 'series' ? 'series' : 'movie';
+
+  const serialized = {
     _id: movie._id,
     title: movie.title,
     description: movie.description,
@@ -82,7 +85,8 @@ function serializeAdminMovie(movie) {
     availableQualities: qualities,
     transcoding: isMovieTranscoding(movie._id),
     featured: Boolean(movie.featured),
-    categoryType: movie.categoryType || 'movie',
+    type: contentType,
+    categoryType: contentType,
     languages: movie.languages || ['Hindi', 'English', 'Tamil', 'Telugu'],
     maturityRating: movie.maturityRating || 'U/A 16+',
     views: movie.views || 0,
@@ -90,6 +94,13 @@ function serializeAdminMovie(movie) {
     createdAt: movie.createdAt,
     updatedAt: movie.updatedAt,
   };
+
+  if (contentType === 'series') {
+    serialized.backdropUrl = movie.backdropUrl || null;
+    serialized.seasons = Array.isArray(movie.seasons) ? movie.seasons : [];
+  }
+
+  return serialized;
 }
 
 export async function getAdminStats(req, res) {
@@ -507,5 +518,362 @@ export async function deleteMovie(req, res) {
   } catch (err) {
     console.error('Delete movie error:', err);
     return res.status(500).json({ message: 'Failed to delete movie.' });
+  }
+}
+
+function normalizeEpisodeInput(rawEp, fallbackNumber) {
+  const epNum = Math.max(1, Number(rawEp?.episodeNumber) || fallbackNumber);
+  const title = typeof rawEp?.title === 'string' ? rawEp.title.trim() : '';
+  const description = typeof rawEp?.description === 'string' ? rawEp.description.trim() : '';
+  const duration = typeof rawEp?.duration === 'string' ? rawEp.duration.trim() : '';
+  const thumbnailUrl =
+    typeof rawEp?.thumbnailUrl === 'string' && rawEp.thumbnailUrl.trim()
+      ? rawEp.thumbnailUrl.trim()
+      : null;
+
+  const rawQualities = rawEp?.videoQualities && typeof rawEp.videoQualities === 'object'
+    ? rawEp.videoQualities
+    : {};
+  const videoUrl =
+    typeof rawEp?.videoUrl === 'string' && rawEp.videoUrl.trim()
+      ? rawEp.videoUrl.trim()
+      : null;
+
+  const videoQualities = {
+    '480p': typeof rawQualities['480p'] === 'string' && rawQualities['480p'].trim()
+      ? rawQualities['480p'].trim()
+      : null,
+    '720p': typeof rawQualities['720p'] === 'string' && rawQualities['720p'].trim()
+      ? rawQualities['720p'].trim()
+      : null,
+    '1080p': typeof rawQualities['1080p'] === 'string' && rawQualities['1080p'].trim()
+      ? rawQualities['1080p'].trim()
+      : null,
+  };
+
+  if (videoUrl && !Object.values(videoQualities).some(Boolean)) {
+    videoQualities['1080p'] = videoUrl;
+  }
+
+  return {
+    episodeNumber: epNum,
+    title,
+    description,
+    duration,
+    thumbnailUrl,
+    videoUrl: videoUrl || videoQualities['1080p'] || videoQualities['720p'] || videoQualities['480p'],
+    videoQualities,
+  };
+}
+
+function normalizeSeasonsPayload(rawSeasons) {
+  let list = rawSeasons;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+
+  const normalized = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const rawSeason = list[i] || {};
+    const seasonNumber = Math.max(1, Number(rawSeason.seasonNumber) || i + 1);
+    const title =
+      typeof rawSeason.title === 'string' && rawSeason.title.trim()
+        ? rawSeason.title.trim()
+        : `Season ${seasonNumber}`;
+
+    const rawEpisodes = Array.isArray(rawSeason.episodes) ? rawSeason.episodes : [];
+    const episodes = rawEpisodes
+      .map((ep, idx) => normalizeEpisodeInput(ep, idx + 1))
+      .filter((ep) => ep.title && (ep.videoUrl || Object.values(ep.videoQualities).some(Boolean)))
+      .sort((a, b) => a.episodeNumber - b.episodeNumber);
+
+    if (episodes.length > 0) {
+      normalized.push({
+        seasonNumber,
+        title,
+        episodes,
+      });
+    }
+  }
+
+  return normalized.sort((a, b) => a.seasonNumber - b.seasonNumber);
+}
+
+function formatSeriesSummaryDuration(seasons = []) {
+  const seasonCount = seasons.length;
+  const episodeCount = seasons.reduce((sum, s) => sum + (s.episodes?.length || 0), 0);
+  if (seasonCount === 0) return 'Series';
+  return `${seasonCount} Season${seasonCount > 1 ? 's' : ''} • ${episodeCount} Ep${episodeCount === 1 ? '' : 's'}`;
+}
+
+export async function createSeries(req, res) {
+  try {
+    const {
+      title,
+      description,
+      genres,
+      genre,
+      releaseYear,
+      languages,
+      maturityRating,
+      featured,
+      posterUrl,
+      posterPath: bodyPosterPath,
+      backdropUrl,
+      seasons: rawSeasons,
+    } = req.body || {};
+
+    const parsedGenres = parseGenres(genres, genre);
+    const parsedYear = Number(releaseYear) || new Date().getFullYear();
+
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ message: 'Series title is required.' });
+    }
+    if (!description || !String(description).trim()) {
+      return res.status(400).json({ message: 'Series description is required.' });
+    }
+    if (parsedGenres.length === 0) {
+      return res.status(400).json({ message: 'At least one genre is required.' });
+    }
+    if (!Number.isInteger(parsedYear) || parsedYear < 1888 || parsedYear > 2100) {
+      return res.status(400).json({ message: 'Release year must be between 1888 and 2100.' });
+    }
+
+    const resolvedPosterPath =
+      typeof (posterUrl || bodyPosterPath) === 'string' && (posterUrl || bodyPosterPath).trim()
+        ? (posterUrl || bodyPosterPath).trim()
+        : null;
+
+    if (!resolvedPosterPath) {
+      return res.status(400).json({ message: 'Series poster image is required.' });
+    }
+
+    const normalizedSeasons = normalizeSeasonsPayload(rawSeasons);
+    if (normalizedSeasons.length === 0) {
+      return res.status(400).json({
+        message: 'Please add at least one season with one valid episode (title + uploaded video).',
+      });
+    }
+
+    const isFeatured = parseBoolean(featured);
+    if (isFeatured) {
+      await Movie.updateMany({ featured: true }, { $set: { featured: false } });
+    }
+
+    const parsedLanguages = parseGenres(languages);
+    const series = await Movie.create({
+      title: String(title).trim(),
+      description: String(description).trim(),
+      genres: parsedGenres,
+      releaseYear: parsedYear,
+      duration: formatSeriesSummaryDuration(normalizedSeasons),
+      posterPath: resolvedPosterPath,
+      backdropUrl:
+        typeof backdropUrl === 'string' && backdropUrl.trim() ? backdropUrl.trim() : null,
+      type: 'series',
+      categoryType: 'series',
+      seasons: normalizedSeasons,
+      featured: isFeatured,
+      languages: parsedLanguages.length > 0 ? parsedLanguages : ['Hindi', 'English', 'Tamil', 'Telugu'],
+      maturityRating: maturityRating ? String(maturityRating).trim() : 'U/A 16+',
+      uploadedBy: req.user._id,
+    });
+
+    return res.status(201).json({
+      message: `TV Series "${series.title}" published successfully.`,
+      movie: serializeAdminMovie(series),
+      series: serializeAdminMovie(series),
+    });
+  } catch (err) {
+    if (err.name === 'ValidationError') {
+      const msg = Object.values(err.errors)[0]?.message || 'Validation error.';
+      return res.status(400).json({ message: msg });
+    }
+    console.error('Create series error:', err);
+    return res.status(500).json({ message: 'Failed to create TV series.' });
+  }
+}
+
+export async function updateSeries(req, res) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid series ID.' });
+    }
+
+    const series = await Movie.findById(id);
+    if (!series) {
+      return res.status(404).json({ message: 'TV Series not found.' });
+    }
+
+    const {
+      title,
+      description,
+      genres,
+      genre,
+      releaseYear,
+      languages,
+      maturityRating,
+      featured,
+      posterUrl,
+      posterPath: bodyPosterPath,
+      backdropUrl,
+      seasons: rawSeasons,
+    } = req.body || {};
+
+    if (title !== undefined) {
+      if (!String(title).trim()) {
+        return res.status(400).json({ message: 'Series title cannot be empty.' });
+      }
+      series.title = String(title).trim();
+    }
+    if (description !== undefined) {
+      if (!String(description).trim()) {
+        return res.status(400).json({ message: 'Series description cannot be empty.' });
+      }
+      series.description = String(description).trim();
+    }
+    if (genres !== undefined || genre !== undefined) {
+      const parsedGenres = parseGenres(genres, genre);
+      if (parsedGenres.length === 0) {
+        return res.status(400).json({ message: 'At least one genre is required.' });
+      }
+      series.genres = parsedGenres;
+    }
+    if (releaseYear !== undefined) {
+      const parsedYear = Number(releaseYear);
+      if (!Number.isInteger(parsedYear) || parsedYear < 1888 || parsedYear > 2100) {
+        return res.status(400).json({ message: 'Release year must be between 1888 and 2100.' });
+      }
+      series.releaseYear = parsedYear;
+    }
+    if (languages !== undefined) {
+      const parsedLangs = parseGenres(languages);
+      if (parsedLangs.length > 0) series.languages = parsedLangs;
+    }
+    if (maturityRating !== undefined && String(maturityRating).trim()) {
+      series.maturityRating = String(maturityRating).trim();
+    }
+    const nextPoster =
+      typeof (posterUrl || bodyPosterPath) === 'string' && (posterUrl || bodyPosterPath).trim()
+        ? (posterUrl || bodyPosterPath).trim()
+        : null;
+    if (nextPoster) series.posterPath = nextPoster;
+    if (backdropUrl !== undefined) {
+      series.backdropUrl =
+        typeof backdropUrl === 'string' && backdropUrl.trim() ? backdropUrl.trim() : null;
+    }
+
+    if (rawSeasons !== undefined) {
+      const normalizedSeasons = normalizeSeasonsPayload(rawSeasons);
+      if (normalizedSeasons.length === 0) {
+        return res.status(400).json({
+          message: 'TV Series must retain at least one season with one episode.',
+        });
+      }
+      series.seasons = normalizedSeasons;
+      series.duration = formatSeriesSummaryDuration(normalizedSeasons);
+    }
+
+    series.type = 'series';
+    series.categoryType = 'series';
+
+    if (featured !== undefined) {
+      const isFeatured = parseBoolean(featured);
+      if (isFeatured) {
+        await Movie.updateMany(
+          { _id: { $ne: series._id }, featured: true },
+          { $set: { featured: false } }
+        );
+      }
+      series.featured = isFeatured;
+    }
+
+    await series.save();
+    return res.status(200).json({
+      message: 'TV Series updated successfully.',
+      movie: serializeAdminMovie(series),
+      series: serializeAdminMovie(series),
+    });
+  } catch (err) {
+    console.error('Update series error:', err);
+    return res.status(500).json({ message: 'Failed to update TV series.' });
+  }
+}
+
+export async function upsertSeriesSeason(req, res) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid series ID.' });
+    }
+
+    const series = await Movie.findById(id);
+    if (!series) {
+      return res.status(404).json({ message: 'TV Series not found.' });
+    }
+
+    const seasonNumber = Math.max(1, Number(req.body?.seasonNumber) || 1);
+    const seasonTitle =
+      typeof req.body?.title === 'string' && req.body.title.trim()
+        ? req.body.title.trim()
+        : `Season ${seasonNumber}`;
+
+    const rawEpisodes = Array.isArray(req.body?.episodes) ? req.body.episodes : [];
+    const incomingEpisodes = rawEpisodes
+      .map((ep, idx) => normalizeEpisodeInput(ep, idx + 1))
+      .filter((ep) => ep.title && (ep.videoUrl || Object.values(ep.videoQualities).some(Boolean)));
+
+    if (incomingEpisodes.length === 0) {
+      return res.status(400).json({
+        message: 'Provide at least one episode with a title and video URL.',
+      });
+    }
+
+    const seasons = Array.isArray(series.seasons) ? [...series.seasons.map((s) => s.toObject())] : [];
+    const existingIdx = seasons.findIndex((s) => Number(s.seasonNumber) === seasonNumber);
+
+    if (existingIdx >= 0) {
+      const mergedMap = new Map(
+        (seasons[existingIdx].episodes || []).map((ep) => [Number(ep.episodeNumber), ep])
+      );
+      for (const ep of incomingEpisodes) {
+        mergedMap.set(Number(ep.episodeNumber), ep);
+      }
+      seasons[existingIdx] = {
+        seasonNumber,
+        title: seasonTitle,
+        episodes: Array.from(mergedMap.values()).sort(
+          (a, b) => a.episodeNumber - b.episodeNumber
+        ),
+      };
+    } else {
+      seasons.push({
+        seasonNumber,
+        title: seasonTitle,
+        episodes: incomingEpisodes.sort((a, b) => a.episodeNumber - b.episodeNumber),
+      });
+    }
+
+    seasons.sort((a, b) => a.seasonNumber - b.seasonNumber);
+    series.type = 'series';
+    series.categoryType = 'series';
+    series.seasons = seasons;
+    series.duration = formatSeriesSummaryDuration(seasons);
+
+    await series.save();
+    return res.status(200).json({
+      message: `Saved ${seasonTitle} for "${series.title}".`,
+      movie: serializeAdminMovie(series),
+      series: serializeAdminMovie(series),
+    });
+  } catch (err) {
+    console.error('Upsert series season error:', err);
+    return res.status(500).json({ message: 'Failed to save season/episodes.' });
   }
 }

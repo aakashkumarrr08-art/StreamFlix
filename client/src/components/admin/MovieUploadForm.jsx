@@ -16,8 +16,10 @@ import {
   Loader2,
   AlertTriangle,
   Copy,
+  Tv,
 } from 'lucide-react';
 import api from '../../api/client';
+import SeriesUploadForm from './SeriesUploadForm';
 import { uploadFileToR2 } from '../../utils/r2Upload';
 import {
   prepareVideoForBrowserUpload,
@@ -70,7 +72,9 @@ function formatBytes(bytes) {
   return `${mb.toFixed(1)} MB`;
 }
 
-export default function MovieUploadForm({ onMovieUploaded }) {
+export default function MovieUploadForm({ onMovieUploaded, existingSeries = [] }) {
+  const [contentMode, setContentMode] = useState('movie'); // 'movie' | 'series'
+
   // 3-step guided state: 1 = Select Language, 2 = Select Genre, 3 = Movie Details & Upload
   const [step, setStep] = useState(1);
   const [selectedLanguage, setSelectedLanguage] = useState('');
@@ -466,54 +470,105 @@ export default function MovieUploadForm({ onMovieUploaded }) {
 
   return (
     <div className="bg-[#1b1b1b] border border-white/10 rounded-xl p-6 shadow-xl space-y-6">
-      {/* Header + 3-Step Indicator */}
+      {/* Header + Movie | TV Series Toggle + Stepper */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-white/10 pb-5">
-        <div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2">
-            <UploadCloud className="w-5 h-5 text-[#E50914]" />
-            Upload New Movie (Direct to Cloudflare R2)
-          </h2>
-          <p className="text-xs text-neutral-400 mt-1">
-            Follow the 3-step guided flow. Media files upload directly to Cloudflare R2 via presigned URLs.
-          </p>
+        <div className="space-y-3">
+          <div>
+            <h2 className="text-xl font-bold text-white flex items-center gap-2">
+              <UploadCloud className="w-5 h-5 text-[#E50914]" />
+              {contentMode === 'series'
+                ? 'Upload New TV Series (Direct to Cloudflare R2)'
+                : 'Upload New Movie (Direct to Cloudflare R2)'}
+            </h2>
+            <p className="text-xs text-neutral-400 mt-1">
+              {contentMode === 'series'
+                ? 'Publish multi-season TV series and upload episode videos directly to Cloudflare R2.'
+                : 'Follow the 3-step guided flow. Media files upload directly to Cloudflare R2 via presigned URLs.'}
+            </p>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Content type upload mode"
+            className="inline-flex items-center gap-1 rounded-lg bg-[#111111] border border-white/10 p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contentMode === 'movie'}
+              onClick={() => setContentMode('movie')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                contentMode === 'movie'
+                  ? 'bg-[#E50914] text-white shadow'
+                  : 'text-neutral-300 hover:text-white'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" />
+              Movie
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contentMode === 'series'}
+              onClick={() => setContentMode('series')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold transition cursor-pointer ${
+                contentMode === 'series'
+                  ? 'bg-[#E50914] text-white shadow'
+                  : 'text-neutral-300 hover:text-white'
+              }`}
+            >
+              <Tv className="w-3.5 h-3.5" />
+              TV Series
+            </button>
+          </div>
         </div>
 
-        {/* Stepper Pills */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {[
-            { num: 1, label: 'Language' },
-            { num: 2, label: 'Genre' },
-            { num: 3, label: 'Details & Upload' },
-          ].map((item, idx) => {
-            const isCompleted = step > item.num;
-            const isActive = step === item.num;
-            return (
-              <div key={item.num} className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={item.num > step}
-                  onClick={() => {
-                    if (item.num < step) setStep(item.num);
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-semibold transition ${
-                    isActive
-                      ? 'bg-[#E50914] text-white shadow'
-                      : isCompleted
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 cursor-pointer hover:bg-emerald-500/30'
-                      : 'bg-white/5 text-neutral-500 border border-white/10 cursor-not-allowed'
-                  }`}
-                >
-                  <span className="w-4 h-4 rounded-full bg-black/30 flex items-center justify-center text-[10px]">
-                    {isCompleted ? <Check className="w-3 h-3" /> : item.num}
-                  </span>
-                  {item.label}
-                </button>
-                {idx < 2 && <ChevronRight className="w-3.5 h-3.5 text-neutral-600" />}
-              </div>
-            );
-          })}
-        </div>
+        {/* Stepper Pills (Movies only) */}
+        {contentMode === 'movie' && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {[
+              { num: 1, label: 'Language' },
+              { num: 2, label: 'Genre' },
+              { num: 3, label: 'Details & Upload' },
+            ].map((item, idx) => {
+              const isCompleted = step > item.num;
+              const isActive = step === item.num;
+              return (
+                <div key={item.num} className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={item.num > step}
+                    onClick={() => {
+                      if (item.num < step) setStep(item.num);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-semibold transition ${
+                      isActive
+                        ? 'bg-[#E50914] text-white shadow'
+                        : isCompleted
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 cursor-pointer hover:bg-emerald-500/30'
+                        : 'bg-white/5 text-neutral-500 border border-white/10 cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="w-4 h-4 rounded-full bg-black/30 flex items-center justify-center text-[10px]">
+                      {isCompleted ? <Check className="w-3 h-3" /> : item.num}
+                    </span>
+                    {item.label}
+                  </button>
+                  {idx < 2 && <ChevronRight className="w-3.5 h-3.5 text-neutral-600" />}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
+
+      {contentMode === 'series' ? (
+        <SeriesUploadForm
+          onSeriesUploaded={onMovieUploaded}
+          existingSeries={existingSeries}
+        />
+      ) : (
+        <>
 
       {error && (
         <div className="flex items-start gap-2.5 bg-[#E50914]/15 border border-[#E50914]/50 text-red-200 px-4 py-3 rounded-lg text-sm">
@@ -1186,6 +1241,8 @@ export default function MovieUploadForm({ onMovieUploaded }) {
             </button>
           </div>
         </form>
+      )}
+        </>
       )}
     </div>
   );

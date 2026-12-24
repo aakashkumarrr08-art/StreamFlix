@@ -1,5 +1,68 @@
 import mongoose from 'mongoose';
 
+const episodeSchema = new mongoose.Schema(
+  {
+    episodeNumber: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    title: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: [200, 'Episode title cannot exceed 200 characters'],
+    },
+    description: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [2000, 'Episode description cannot exceed 2000 characters'],
+    },
+    duration: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [40, 'Episode duration cannot exceed 40 characters'],
+    },
+    thumbnailUrl: {
+      type: String,
+      default: null,
+    },
+    videoUrl: {
+      type: String,
+      default: null,
+    },
+    videoQualities: {
+      '480p': { type: String, default: null },
+      '720p': { type: String, default: null },
+      '1080p': { type: String, default: null },
+    },
+  },
+  { _id: false }
+);
+
+const seasonSchema = new mongoose.Schema(
+  {
+    seasonNumber: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    title: {
+      type: String,
+      trim: true,
+      default: '',
+      maxlength: [120, 'Season title cannot exceed 120 characters'],
+    },
+    episodes: {
+      type: [episodeSchema],
+      default: [],
+    },
+  },
+  { _id: false }
+);
+
 const movieSchema = new mongoose.Schema(
   {
     title: {
@@ -30,13 +93,23 @@ const movieSchema = new mongoose.Schema(
     },
     duration: {
       type: String,
-      required: [true, 'Duration is required'],
+      required: [
+        function () {
+          return (this.type || this.categoryType || 'movie') !== 'series';
+        },
+        'Duration is required',
+      ],
+      default: 'Series',
       trim: true,
       maxlength: [40, 'Duration cannot exceed 40 characters'],
     },
     posterPath: {
       type: String,
       required: [true, 'Poster image path is required'],
+    },
+    backdropUrl: {
+      type: String,
+      default: null,
     },
     videoQualities: {
       '480p': { type: String, default: null },
@@ -47,10 +120,19 @@ const movieSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    type: {
+      type: String,
+      enum: ['movie', 'series'],
+      default: 'movie',
+    },
     categoryType: {
       type: String,
       enum: ['movie', 'series'],
       default: 'movie',
+    },
+    seasons: {
+      type: [seasonSchema],
+      default: undefined,
     },
     languages: {
       type: [String],

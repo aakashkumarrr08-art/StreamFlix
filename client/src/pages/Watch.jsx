@@ -1,7 +1,19 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Calendar, Clock, Eye, Keyboard, AlertCircle, Plus, Check, ThumbsUp } from 'lucide-react';
-import api from '../api/client';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import {
+  Calendar,
+  Clock,
+  Eye,
+  Keyboard,
+  AlertCircle,
+  Plus,
+  Check,
+  ThumbsUp,
+  SkipForward,
+  Play,
+  Tv,
+} from 'lucide-react';
+import api, { resolveMediaUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import CustomVideoPlayer from '../components/CustomVideoPlayer';
@@ -11,6 +23,7 @@ import MovieDetailModal from '../components/MovieDetailModal';
 export default function Watch() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     isAuthenticated,
     myList,
@@ -63,9 +76,77 @@ export default function Watch() {
     };
   }, [id]);
 
-  // Poll quietly while lower qualities (720p/480p) are still transcoding in the background
+  const isSeries = Boolean(
+    movie &&
+      (movie.type === 'series' || movie.categoryType === 'series') &&
+      Array.isArray(movie.seasons) &&
+      movie.seasons.length > 0
+  );
+
+  const seasons = isSeries ? movie.seasons : [];
+  const requestedSeasonNum = Number(searchParams.get('season'));
+  const requestedEpisodeNum = Number(searchParams.get('episode'));
+
+  const activeSeason = isSeries
+    ? seasons.find((s) => Number(s.seasonNumber) === requestedSeasonNum) || seasons[0]
+    : null;
+
+  const activeEpisode = activeSeason
+    ? (activeSeason.episodes || []).find(
+        (ep) => Number(ep.episodeNumber) === requestedEpisodeNum
+      ) || activeSeason.episodes?.[0] || null
+    : null;
+
+  const [panelSeasonNum, setPanelSeasonNum] = useState(1);
+
   useEffect(() => {
-    if (!movie?._id) return;
+    if (activeSeason?.seasonNumber) {
+      setPanelSeasonNum(activeSeason.seasonNumber);
+    }
+  }, [activeSeason?.seasonNumber, id]);
+
+  const panelSeason = isSeries
+    ? seasons.find((s) => Number(s.seasonNumber) === Number(panelSeasonNum)) || activeSeason
+    : null;
+
+  const nextEpisodeTarget = useMemo(() => {
+    if (!isSeries || !activeSeason || !activeEpisode) return null;
+    const sIdx = seasons.findIndex(
+      (s) => Number(s.seasonNumber) === Number(activeSeason.seasonNumber)
+    );
+    const eps = activeSeason.episodes || [];
+    const eIdx = eps.findIndex(
+      (ep) => Number(ep.episodeNumber) === Number(activeEpisode.episodeNumber)
+    );
+    if (eIdx >= 0 && eIdx + 1 < eps.length) {
+      return {
+        seasonNumber: activeSeason.seasonNumber,
+        episode: eps[eIdx + 1],
+      };
+    }
+    if (sIdx >= 0 && sIdx + 1 < seasons.length) {
+      const nextSeason = seasons[sIdx + 1];
+      if (nextSeason?.episodes?.length > 0) {
+        return {
+          seasonNumber: nextSeason.seasonNumber,
+          episode: nextSeason.episodes[0],
+        };
+      }
+    }
+    return null;
+  }, [isSeries, seasons, activeSeason, activeEpisode]);
+
+  const selectEpisode = (seasonNum, episodeNum) => {
+    setSearchParams({
+      season: String(seasonNum),
+      episode: String(episodeNum),
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Poll quietly while lower qualities (720p/480p) are still transcoding in the background (movies only)
+  useEffect(() => {
+    if (!movie?._id || isSeries) return;
     const missingLower =
       movie.transcoding ||
       (movie.videoQualities?.['1080p'] &&
@@ -114,10 +195,137 @@ export default function Watch() {
           <>
             <CustomVideoPlayer
               movie={movie}
-              initialTime={initialTime}
+              seasonNumber={activeSeason?.seasonNumber || null}
+              episode={activeEpisode}
+              initialTime={isSeries ? 0 : initialTime}
               onProgressUpdate={(curr, dur) => saveWatchProgress(movie._id, curr, dur)}
               onBack={() => navigate('/')}
             />
+
+            {/* TV Series Now Playing Bar + Next Episode + Compact Episode Switcher */}
+            {isSeries && activeSeason && activeEpisode && (
+              <section className="bg-[#1b1b1b] border border-white/10 rounded-xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider bg-[#E50914] text-white px-2.5 py-0.5 rounded">
+                        S{activeSeason.seasonNumber} E{activeEpisode.episodeNumber}
+                      </span>
+                      <span className="text-sm sm:text-base font-bold text-white truncate">
+                        {activeEpisode.title}
+                      </span>
+                      {activeEpisode.duration && (
+                        <span className="text-xs text-neutral-400">
+                          • {activeEpisode.duration}
+                        </span>
+                      )}
+                    </div>
+                    {activeEpisode.description && (
+                      <p className="text-xs text-neutral-400 line-clamp-2">
+                        {activeEpisode.description}
+                      </p>
+                    )}
+                  </div>
+
+                  {nextEpisodeTarget && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        selectEpisode(
+                          nextEpisodeTarget.seasonNumber,
+                          nextEpisodeTarget.episode.episodeNumber
+                        )
+                      }
+                      className="self-start sm:self-center inline-flex items-center gap-2 bg-white hover:bg-neutral-200 text-black text-xs sm:text-sm font-bold px-4 py-2 rounded-lg transition shrink-0 cursor-pointer"
+                    >
+                      <SkipForward className="w-4 h-4 fill-current" />
+                      <span>
+                        Next Episode (S{nextEpisodeTarget.seasonNumber} E
+                        {nextEpisodeTarget.episode.episodeNumber})
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Compact Episode Switcher Panel */}
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-neutral-300 flex items-center gap-2">
+                      <Tv className="w-4 h-4 text-[#E50914]" />
+                      Switch Episode
+                    </h2>
+
+                    <select
+                      value={panelSeason?.seasonNumber || 1}
+                      onChange={(e) => setPanelSeasonNum(Number(e.target.value))}
+                      aria-label="Choose season"
+                      className="bg-[#121212] border border-white/20 focus:border-[#E50914] rounded-lg px-3 py-1.5 text-xs font-semibold text-white outline-none cursor-pointer"
+                    >
+                      {seasons.map((season) => (
+                        <option key={season.seasonNumber} value={season.seasonNumber}>
+                          {season.title || `Season ${season.seasonNumber}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                    {(panelSeason?.episodes || []).map((ep) => {
+                      const isCurrentEp =
+                        Number(panelSeason.seasonNumber) === Number(activeSeason.seasonNumber) &&
+                        Number(ep.episodeNumber) === Number(activeEpisode.episodeNumber);
+
+                      return (
+                        <button
+                          key={ep.episodeNumber}
+                          type="button"
+                          onClick={() =>
+                            selectEpisode(panelSeason.seasonNumber, ep.episodeNumber)
+                          }
+                          className={`shrink-0 w-52 sm:w-60 text-left rounded-lg overflow-hidden border transition cursor-pointer ${
+                            isCurrentEp
+                              ? 'bg-[#E50914]/15 border-[#E50914] ring-1 ring-[#E50914]'
+                              : 'bg-[#121212] hover:bg-white/[0.05] border-white/10 hover:border-white/30'
+                          }`}
+                        >
+                          <div className="relative aspect-video bg-black">
+                            <img
+                              src={resolveMediaUrl(
+                                ep.thumbnailUrl || movie.backdropUrl || movie.posterPath
+                              )}
+                              alt={ep.title}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute top-1.5 left-1.5 text-[10px] font-bold bg-black/80 text-white px-1.5 py-0.5 rounded">
+                              S{panelSeason.seasonNumber} E{ep.episodeNumber}
+                            </span>
+                            {isCurrentEp ? (
+                              <span className="absolute bottom-1.5 right-1.5 text-[10px] font-bold bg-[#E50914] text-white px-1.5 py-0.5 rounded">
+                                Playing
+                              </span>
+                            ) : (
+                              <div className="absolute inset-0 flex items-center justify-center bg-black/25 opacity-0 hover:opacity-100 transition">
+                                <Play className="w-6 h-6 text-white fill-current" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="p-2.5 space-y-0.5">
+                            <p className="text-xs font-bold text-white truncate">
+                              {ep.title}
+                            </p>
+                            {ep.duration && (
+                              <p className="text-[11px] text-neutral-400">{ep.duration}</p>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* Movie Details & Shortcut Legend */}
             <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">

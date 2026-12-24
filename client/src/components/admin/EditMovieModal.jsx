@@ -249,9 +249,12 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
       payload.videoQualities = videoQualities;
     }
 
+    const isSeriesDoc = (movie.type || movie.categoryType) === 'series';
+
     setSaving(true);
     try {
-      const { data } = await api.put(`/admin/movies/${movie._id}`, payload);
+      const endpoint = isSeriesDoc ? `/admin/series/${movie._id}` : `/admin/movies/${movie._id}`;
+      const { data } = await api.put(endpoint, payload);
       onSaved?.(data.movie);
       onClose();
     } catch (err) {

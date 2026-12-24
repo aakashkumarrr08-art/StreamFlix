@@ -5,6 +5,9 @@ import {
   createMovie,
   updateMovie,
   deleteMovie,
+  createSeries,
+  updateSeries,
+  upsertSeriesSeason,
 } from '../controllers/adminController.js';
 import { protect, requireAdmin } from '../middleware/auth.js';
 import { uploadMovieFiles } from '../middleware/upload.js';
@@ -19,5 +22,10 @@ router.get('/movies', getAllMoviesAdmin);
 router.post('/movies', uploadMovieFiles, createMovie);
 router.put('/movies/:id', uploadMovieFiles, updateMovie);
 router.delete('/movies/:id', deleteMovie);
+
+// Dedicated additive endpoints for TV Series (Seasons & Episodes)
+router.post('/series', createSeries);
+router.put('/series/:id', updateSeries);
+router.post('/series/:id/seasons', upsertSeriesSeason);
 
 export default router;
