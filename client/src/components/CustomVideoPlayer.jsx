@@ -83,6 +83,7 @@ export default function CustomVideoPlayer({
   const [activeMenu, setActiveMenu] = useState(null); // 'speed' | 'quality' | null
   const [isBuffering, setIsBuffering] = useState(false);
   const [isSwitchingQuality, setIsSwitchingQuality] = useState(false);
+  const [hasStartedPlayback, setHasStartedPlayback] = useState(false);
   const [videoError, setVideoError] = useState('');
 
   // Seek bar hover & drag preview state
@@ -131,6 +132,7 @@ export default function CustomVideoPlayer({
     pendingSwitchRef.current = null;
     setIsPlaying(false);
     setIsBuffering(false);
+    setHasStartedPlayback(false);
     setCurrentQuality(qualities[0] || '720p');
     setCurrentTime(0);
     setDuration(0);
@@ -217,10 +219,21 @@ export default function CustomVideoPlayer({
     }
 
     if (video.paused || video.ended) {
-      video.play().catch((err) => {
-        console.warn('Play prevented:', err);
-      });
-      triggerHud('Play', 'play');
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            setHasStartedPlayback(true);
+            triggerHud('Play', 'play');
+          })
+          .catch(() => {
+            setIsPlaying(false);
+            setIsBuffering(false);
+          });
+      } else {
+        setHasStartedPlayback(true);
+        triggerHud('Play', 'play');
+      }
     } else {
       video.pause();
       triggerHud('Pause', 'pause');
@@ -408,6 +421,15 @@ export default function CustomVideoPlayer({
 
   const lastDragSeekRef = useRef(0);
 
+  const clearHoverPreview = useCallback(() => {
+    setHoverPreview((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+  }, []);
+
+  const endSeekInteraction = useCallback(() => {
+    setIsScrubbing(false);
+    clearHoverPreview();
+  }, [clearHoverPreview]);
+
   useEffect(() => {
     if (!isScrubbing) return;
 
@@ -424,28 +446,44 @@ export default function CustomVideoPlayer({
     };
 
     const onPointerUp = (e) => {
-      const { time } = computeSeekPosition(e.clientX);
-      if (videoRef.current) {
-        videoRef.current.currentTime = time;
+      if (typeof e.clientX === 'number') {
+        const { time } = computeSeekPosition(e.clientX);
+        if (videoRef.current) {
+          videoRef.current.currentTime = time;
+        }
+        setCurrentTime(time);
       }
-      setCurrentTime(time);
-      setIsScrubbing(false);
-      setHoverPreview((prev) => ({ ...prev, visible: false }));
+      endSeekInteraction();
     };
 
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', endSeekInteraction);
+    window.addEventListener('touchend', endSeekInteraction, { passive: true });
+    window.addEventListener('touchcancel', endSeekInteraction, { passive: true });
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', endSeekInteraction);
+      window.removeEventListener('touchend', endSeekInteraction);
+      window.removeEventListener('touchcancel', endSeekInteraction);
     };
-  }, [isScrubbing, computeSeekPosition]);
+  }, [isScrubbing, computeSeekPosition, endSeekInteraction]);
 
   const handleSeekMouseMove = (e) => {
-    if (!duration) return;
+    if (!duration || e.nativeEvent?.sourceCapabilities?.firesTouchEvents) return;
     const { ratio, time } = computeSeekPosition(e.clientX);
     setHoverPreview({ visible: true, time, percent: ratio * 100 });
   };
+
+  const clearPosterIfPlaying = useCallback((videoEl) => {
+    const el = videoEl || videoRef.current;
+    if (!el) return;
+    if (!el.paused || el.currentTime > 0) {
+      el.removeAttribute('poster');
+      setHasStartedPlayback((prev) => (prev ? prev : true));
+    }
+  }, []);
 
   // Video element lifecycle handlers
   const lastSavedProgressRef = useRef(0);
@@ -478,7 +516,10 @@ export default function CustomVideoPlayer({
         pendingSwitchRef.current = null;
         setIsSwitchingQuality(false);
         if (wasPlaying) {
-          video.play().catch(() => {});
+          video.play().catch(() => {
+            setIsPlaying(false);
+            setIsBuffering(false);
+          });
         }
       };
 
@@ -502,7 +543,9 @@ export default function CustomVideoPlayer({
 
   const handleTimeUpdate = () => {
     const video = videoRef.current;
-    if (!video || isScrubbing) return;
+    if (!video) return;
+    clearPosterIfPlaying(video);
+    if (isScrubbing) return;
     const nowTime = video.currentTime || 0;
     const totalDur = video.duration || 0;
     setCurrentTime(nowTime);
@@ -545,6 +588,28 @@ export default function CustomVideoPlayer({
     movie?._id && currentQuality
       ? resolveMediaUrl(`/api/movies/${movie._id}/stream/${currentQuality}${episodeQuery}`)
       : '';
+
+  const posterUrl = resolveMediaUrl(
+    episode?.thumbnailUrl || movie?.backdropUrl || movie?.posterPath
+  );
+
+  // Explicitly reset and reload <video> only when source URL changes (e.g. episode switch)
+  const prevLoadedSrcRef = useRef(streamUrl);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !streamUrl) return;
+    if (prevLoadedSrcRef.current !== streamUrl) {
+      prevLoadedSrcRef.current = streamUrl;
+      if (!pendingSwitchRef.current) {
+        setIsPlaying(false);
+        setIsBuffering(false);
+        setHasStartedPlayback(false);
+        setCurrentTime(0);
+        setDuration(0);
+      }
+      video.load();
+    }
+  }, [streamUrl]);
 
   const playedPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPercent = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
@@ -625,16 +690,24 @@ export default function CustomVideoPlayer({
       <video
         ref={videoRef}
         src={streamUrl}
-        poster={resolveMediaUrl(episode?.thumbnailUrl || movie?.backdropUrl || movie?.posterPath)}
+        poster={!hasStartedPlayback && posterUrl ? posterUrl : undefined}
         playsInline
+        webkit-playsinline="true"
         preload="metadata"
         onClick={togglePlay}
         onDoubleClick={toggleFullscreen}
         onLoadedMetadata={handleLoadedMetadata}
         onTimeUpdate={handleTimeUpdate}
-        onPlay={() => {
+        onPlay={(e) => {
           setIsPlaying(true);
           setIsBuffering(false);
+          clearPosterIfPlaying(e.currentTarget);
+        }}
+        onPlaying={(e) => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+          e.currentTarget.removeAttribute('poster');
+          setHasStartedPlayback(true);
         }}
         onPause={() => setIsPlaying(false)}
         onEnded={() => {
@@ -756,9 +829,13 @@ export default function CustomVideoPlayer({
         <div
           ref={seekBarRef}
           onPointerDown={handleSeekPointerDown}
+          onPointerUp={endSeekInteraction}
+          onPointerCancel={endSeekInteraction}
+          onTouchEnd={endSeekInteraction}
+          onTouchCancel={endSeekInteraction}
           onMouseMove={handleSeekMouseMove}
           onMouseLeave={() => {
-            if (!isScrubbing) setHoverPreview((prev) => ({ ...prev, visible: false }));
+            if (!isScrubbing) clearHoverPreview();
           }}
           role="slider"
           aria-label="Seek video timeline"
