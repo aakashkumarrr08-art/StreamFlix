@@ -450,7 +450,7 @@ export default function Home() {
         <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
           <div className="flex items-center gap-2">
             <span className="font-display text-xl text-[#E50914] tracking-wider">STREAMFLIX</span>
-            <span>• MongoDB Movie Streaming Platform</span>
+            <span>• Stream Anytime, Anywhere</span>
           </div>
           <div className="flex items-center gap-5">
             <Link to="/login" className="hover:text-neutral-300 transition">
