@@ -1,6 +1,6 @@
 import express from 'express';
 import { protect, requireAdmin } from '../middleware/auth.js';
-import { createPresignedUploadUrl } from '../utils/r2Storage.js';
+import { createRoutedPresignedUploadUrl } from '../utils/storageRouter.js';
 
 const router = express.Router();
 
@@ -16,7 +16,7 @@ router.post('/', protect, requireAdmin, async (req, res, next) => {
       return res.status(400).json({ message: 'contentType is required.' });
     }
 
-    const result = await createPresignedUploadUrl({
+    const result = await createRoutedPresignedUploadUrl({
       filename: String(filename).trim(),
       contentType: String(contentType).trim(),
       folder: folder === 'posters' ? 'posters' : 'videos',

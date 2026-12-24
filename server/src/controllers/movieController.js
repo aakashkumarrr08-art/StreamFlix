@@ -3,7 +3,12 @@ import Movie from '../models/Movie.js';
 import User from '../models/User.js';
 import { resolveUploadFilePath, streamVideoWithRange } from '../utils/fileHelpers.js';
 import { isMovieTranscoding } from '../utils/mediaProcessor.js';
-import { isRemoteUrl } from '../utils/r2Storage.js';
+import {
+  detectStoredAssetProvider,
+  readFieldProvidersMap,
+  resolveAssetPlaybackUrl,
+  hydrateSerializedMovieUrls,
+} from '../utils/storageRouter.js';
 
 const VALID_QUALITIES = ['480p', '720p', '1080p'];
 
@@ -21,7 +26,7 @@ function getEpisodeQualities(videoQualities = {}, fallbackVideoUrl = null) {
   return fallbackVideoUrl ? ['720p'] : [];
 }
 
-function serializeCatalogMovie(movie) {
+async function serializeCatalogMovie(movie) {
   const contentType =
     movie.type === 'series' || movie.categoryType === 'series' ? 'series' : 'movie';
 
@@ -51,7 +56,7 @@ function serializeCatalogMovie(movie) {
     base.seasons = Array.isArray(movie.seasons) ? movie.seasons : [];
   }
 
-  return base;
+  return hydrateSerializedMovieUrls(base, movie);
 }
 
 export async function getMovies(req, res) {
@@ -112,11 +117,16 @@ export async function getMovies(req, res) {
       ),
     ].sort((a, b) => a.localeCompare(b));
 
+    const [serializedMovies, serializedFeatured] = await Promise.all([
+      Promise.all(movies.map(serializeCatalogMovie)),
+      featuredDoc ? serializeCatalogMovie(featuredDoc) : Promise.resolve(null),
+    ]);
+
     return res.status(200).json({
-      movies: movies.map(serializeCatalogMovie),
+      movies: serializedMovies,
       genres: sortedGenres,
       languages: sortedLanguages,
-      featuredMovie: featuredDoc ? serializeCatalogMovie(featuredDoc) : null,
+      featuredMovie: serializedFeatured,
     });
   } catch (err) {
     console.error('Error fetching movies:', err);
@@ -153,14 +163,23 @@ export async function getMovieById(req, res) {
 
     const availableQualities = getAvailableQualities(movie.videoQualities);
 
+    const baseCatalog = await serializeCatalogMovie(movie);
+    const [hydratedMovie, hydratedRelated] = await Promise.all([
+      hydrateSerializedMovieUrls(
+        {
+          ...baseCatalog,
+          videoQualities: movie.videoQualities,
+          availableQualities,
+          transcoding: isMovieTranscoding(movie._id),
+        },
+        movie
+      ),
+      Promise.all(related.map(serializeCatalogMovie)),
+    ]);
+
     return res.status(200).json({
-      movie: {
-        ...serializeCatalogMovie(movie),
-        videoQualities: movie.videoQualities,
-        availableQualities,
-        transcoding: isMovieTranscoding(movie._id),
-      },
-      relatedMovies: related.map(serializeCatalogMovie),
+      movie: hydratedMovie,
+      relatedMovies: hydratedRelated,
     });
   } catch (err) {
     console.error('Error fetching movie details:', err);
@@ -185,7 +204,11 @@ export async function streamMovieQuality(req, res) {
       return res.status(404).json({ message: 'Movie not found.' });
     }
 
+    const docProvider = movie.storageProvider || 'r2';
+    const docFieldProviders = readFieldProvidersMap(movie);
     let storedPath = null;
+    let providerHint = docProvider;
+
     const seasonParam = Number(req.query?.season);
     const episodeParam = Number(req.query?.episode);
 
@@ -208,23 +231,33 @@ export async function streamMovieQuality(req, res) {
           .json({ message: `Season ${seasonParam} Episode ${episodeParam} was not found.` });
       }
 
-      storedPath =
-        targetEpisode.videoQualities?.[quality] ||
-        targetEpisode.videoUrl ||
-        targetEpisode.videoQualities?.['1080p'] ||
-        targetEpisode.videoQualities?.['720p'] ||
-        targetEpisode.videoQualities?.['480p'] ||
-        null;
+      const candidates = [
+        { key: `videoQualities.${quality}`, val: targetEpisode.videoQualities?.[quality] },
+        { key: 'videoUrl', val: targetEpisode.videoUrl },
+        { key: 'videoQualities.1080p', val: targetEpisode.videoQualities?.['1080p'] },
+        { key: 'videoQualities.720p', val: targetEpisode.videoQualities?.['720p'] },
+        { key: 'videoQualities.480p', val: targetEpisode.videoQualities?.['480p'] },
+      ];
+      const picked = candidates.find((c) => Boolean(c.val));
+      const epFp = readFieldProvidersMap(targetEpisode);
+      storedPath = picked?.val || null;
+      providerHint =
+        (picked && epFp[picked.key]) ||
+        targetEpisode.storageProvider ||
+        docProvider;
     } else {
       storedPath = movie.videoQualities?.[quality];
+      providerHint = docFieldProviders[`videoQualities.${quality}`] || docProvider;
     }
 
     if (!storedPath) {
       return res.status(404).json({ message: `${quality} stream is not available for this title.` });
     }
 
-    if (isRemoteUrl(storedPath)) {
-      return res.redirect(302, storedPath);
+    const actualProvider = detectStoredAssetProvider(storedPath, providerHint);
+    if (actualProvider === 'r2' || actualProvider === 'b2') {
+      const playbackUrl = await resolveAssetPlaybackUrl(storedPath, providerHint);
+      return res.redirect(302, playbackUrl);
     }
 
     const absPath = resolveUploadFilePath(storedPath);

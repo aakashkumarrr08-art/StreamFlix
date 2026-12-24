@@ -38,6 +38,16 @@ const episodeSchema = new mongoose.Schema(
       '720p': { type: String, default: null },
       '1080p': { type: String, default: null },
     },
+    storageProvider: {
+      type: String,
+      enum: ['r2', 'b2'],
+      default: undefined,
+    },
+    fieldProviders: {
+      type: Map,
+      of: { type: String, enum: ['r2', 'b2', 'local'] },
+      default: undefined,
+    },
   },
   { _id: false }
 );
@@ -115,6 +125,16 @@ const movieSchema = new mongoose.Schema(
       '480p': { type: String, default: null },
       '720p': { type: String, default: null },
       '1080p': { type: String, default: null },
+    },
+    storageProvider: {
+      type: String,
+      enum: ['r2', 'b2'],
+      default: 'r2',
+    },
+    fieldProviders: {
+      type: Map,
+      of: { type: String, enum: ['r2', 'b2', 'local'] },
+      default: undefined,
     },
     featured: {
       type: Boolean,

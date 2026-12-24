@@ -7,12 +7,14 @@ import path from 'path';
 import Movie from '../models/Movie.js';
 import { VIDEOS_DIR, ensureUploadDirectories } from '../config/paths.js';
 import { resolveUploadFilePath, deleteFileSafe } from './fileHelpers.js';
+import { isRemoteUrl, hasRealR2Credentials } from './r2Storage.js';
+import { hasRealB2Credentials } from './b2Storage.js';
 import {
-  isRemoteUrl,
-  hasRealR2Credentials,
-  downloadR2ObjectToFile,
-  uploadFileToR2FromDisk,
-} from './r2Storage.js';
+  detectStoredAssetProvider,
+  readFieldProvidersMap,
+  downloadRemoteObjectToFile,
+  uploadDiskFileToActiveStorage,
+} from './storageRouter.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -233,13 +235,16 @@ export async function generateLowerQualityVariants(movieId) {
       if (!movie) return null;
 
       const qualities = movie.videoQualities || {};
+      let sourceQuality = null;
       let sourceStoredPath = null;
       let missingTargets = [];
 
       if (qualities['1080p']) {
+        sourceQuality = '1080p';
         sourceStoredPath = qualities['1080p'];
         missingTargets = ['720p', '480p'].filter((q) => !qualities[q]);
       } else if (qualities['720p']) {
+        sourceQuality = '720p';
         sourceStoredPath = qualities['720p'];
         missingTargets = qualities['480p'] ? [] : ['480p'];
       }
@@ -248,13 +253,20 @@ export async function generateLowerQualityVariants(movieId) {
         return movie.videoQualities;
       }
 
-      const isRemoteSource = isRemoteUrl(sourceStoredPath);
+      const fieldProviders = readFieldProvidersMap(movie);
+      const sourceProvider = detectStoredAssetProvider(
+        sourceStoredPath,
+        fieldProviders[`videoQualities.${sourceQuality}`] || movie.storageProvider || 'r2'
+      );
+      const isRemoteSource = sourceProvider === 'r2' || sourceProvider === 'b2';
       let sourceAbsPath = null;
 
       if (isRemoteSource) {
-        if (!hasRealR2Credentials()) {
+        const hasCreds =
+          sourceProvider === 'b2' ? hasRealB2Credentials() : hasRealR2Credentials();
+        if (!hasCreds) {
           console.warn(
-            `Transcode skipped for "${movie.title}" (${key}): remote R2 source requires real R2 credentials.`
+            `Transcode skipped for "${movie.title}" (${key}): remote ${sourceProvider.toUpperCase()} source requires valid credentials.`
           );
           return movie.videoQualities;
         }
@@ -268,9 +280,12 @@ export async function generateLowerQualityVariants(movieId) {
         sourceAbsPath = path.join(tempWorkDir, `source-input${sourceExt}`);
 
         console.log(
-          `Downloading source video from R2 for "${movie.title}" (${key}) to temp workspace...`
+          `Downloading source video from ${sourceProvider.toUpperCase()} for "${movie.title}" (${key}) to temp workspace...`
         );
-        await downloadR2ObjectToFile(sourceStoredPath, sourceAbsPath);
+        await downloadRemoteObjectToFile(sourceStoredPath, sourceAbsPath, {
+          storageProvider: movie.storageProvider || 'r2',
+          fieldProvider: fieldProviders[`videoQualities.${sourceQuality}`] || null,
+        });
       } else {
         sourceAbsPath = resolveUploadFilePath(sourceStoredPath);
         if (!sourceAbsPath || !fs.existsSync(sourceAbsPath)) {
@@ -337,31 +352,36 @@ export async function generateLowerQualityVariants(movieId) {
         }
 
         let finalUrlOrPath = localTarget.storedPath;
+        const updateFields = {};
+
         if (isRemoteSource) {
-          const uploaded = await uploadFileToR2FromDisk({
+          const uploaded = await uploadDiskFileToActiveStorage({
             absPath: localTarget.absPath,
             filename: buildRemoteBaseFilename(movie.title, quality),
             folder: 'videos',
             contentType: 'video/mp4',
           });
-          finalUrlOrPath = uploaded.publicUrl;
+          finalUrlOrPath = uploaded.storedValue;
+          if (uploaded.storageProvider !== (currentMovie.storageProvider || 'r2')) {
+            updateFields[`fieldProviders.videoQualities.${quality}`] =
+              uploaded.storageProvider;
+          }
           // Free disk space as soon as upload succeeds
           await fs.promises.unlink(localTarget.absPath).catch(() => {});
+          console.log(
+            `Completed & saved ${quality} stream for "${movie.title}" (${key}) to ${uploaded.storageProvider.toUpperCase()}.`
+          );
         } else {
           // Persisted to DB below, remove from rollback list once saved
           const idx = localCleanupPaths.indexOf(localTarget.storedPath);
           if (idx !== -1) localCleanupPaths.splice(idx, 1);
+          console.log(
+            `Completed & saved ${quality} stream for "${movie.title}" (${key}).`
+          );
         }
 
-        await Movie.updateOne(
-          { _id: key },
-          { $set: { [`videoQualities.${quality}`]: finalUrlOrPath } }
-        );
-        console.log(
-          `Completed & saved ${quality} stream for "${movie.title}" (${key})${
-            isRemoteSource ? ' to Cloudflare R2' : ''
-          }.`
-        );
+        updateFields[`videoQualities.${quality}`] = finalUrlOrPath;
+        await Movie.updateOne({ _id: key }, { $set: updateFields });
       }
 
       const updated = await Movie.findById(key).lean();

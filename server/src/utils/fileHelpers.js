@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { UPLOADS_DIR } from '../config/paths.js';
-import { isRemoteUrl, deleteR2ObjectByUrl } from './r2Storage.js';
+import { detectStoredAssetProvider, deleteRemoteAsset } from './storageRouter.js';
 
 const MIME_TYPES = {
   '.mp4': 'video/mp4',
@@ -27,11 +27,18 @@ export function resolveUploadFilePath(storedPath) {
   return absolutePath;
 }
 
-export async function deleteFileSafe(storedPath) {
+export async function deleteFileSafe(
+  storedPath,
+  { storageProvider = 'r2', fieldProvider = null } = {}
+) {
   try {
     if (!storedPath) return;
-    if (isRemoteUrl(storedPath)) {
-      await deleteR2ObjectByUrl(storedPath);
+    const provider = detectStoredAssetProvider(
+      storedPath,
+      fieldProvider || storageProvider
+    );
+    if (provider === 'r2' || provider === 'b2') {
+      await deleteRemoteAsset(storedPath, { storageProvider, fieldProvider });
       return;
     }
     const absPath = resolveUploadFilePath(storedPath);
