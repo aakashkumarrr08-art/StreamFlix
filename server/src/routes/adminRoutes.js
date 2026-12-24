@@ -8,6 +8,7 @@ import {
   createSeries,
   updateSeries,
   upsertSeriesSeason,
+  addSeriesEpisode,
   updateSeriesEpisode,
 } from '../controllers/adminController.js';
 import { protect, requireAdmin } from '../middleware/auth.js';
@@ -28,6 +29,10 @@ router.delete('/movies/:id', deleteMovie);
 router.post('/series', createSeries);
 router.put('/series/:id', updateSeries);
 router.post('/series/:id/seasons', upsertSeriesSeason);
+router.post(
+  '/series/:id/seasons/:seasonNumber/episodes',
+  addSeriesEpisode
+);
 router.patch(
   '/series/:id/seasons/:seasonNumber/episodes/:episodeNumber',
   updateSeriesEpisode

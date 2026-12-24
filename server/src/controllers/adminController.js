@@ -878,6 +878,131 @@ export async function upsertSeriesSeason(req, res) {
   }
 }
 
+export async function addSeriesEpisode(req, res) {
+  try {
+    const { id, seasonNumber } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid series ID.' });
+    }
+
+    const sNum = Number(seasonNumber);
+    if (!Number.isInteger(sNum) || sNum < 1) {
+      return res.status(400).json({ message: 'Valid seasonNumber is required.' });
+    }
+
+    const body = req.body || {};
+    const cleanTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!cleanTitle) {
+      return res.status(400).json({ message: 'Episode title is required.' });
+    }
+
+    const rawVideoUrl =
+      body.videoUrl ||
+      body.videoQualities?.['1080p'] ||
+      body.videoQualities?.['720p'] ||
+      body.videoQualities?.['480p'];
+    const cleanVideoUrl =
+      typeof rawVideoUrl === 'string' && rawVideoUrl.trim() ? rawVideoUrl.trim() : null;
+    if (!cleanVideoUrl) {
+      return res.status(400).json({ message: 'Episode videoUrl is required.' });
+    }
+
+    const cleanDuration = typeof body.duration === 'string' ? body.duration.trim() : '';
+    const cleanDescription =
+      typeof body.description === 'string' ? body.description.trim() : '';
+    const cleanThumb =
+      typeof body.thumbnailUrl === 'string' && body.thumbnailUrl.trim()
+        ? body.thumbnailUrl.trim()
+        : null;
+
+    const series = await Movie.findById(id);
+    if (!series) {
+      return res.status(404).json({ message: 'TV Series not found.' });
+    }
+
+    const seasons = Array.isArray(series.seasons)
+      ? series.seasons.map((s) => (typeof s.toObject === 'function' ? s.toObject() : { ...s }))
+      : [];
+
+    let targetSeason = seasons.find((s) => Number(s.seasonNumber) === sNum);
+    if (!targetSeason) {
+      const seasonTitle =
+        typeof body.seasonTitle === 'string' && body.seasonTitle.trim()
+          ? body.seasonTitle.trim()
+          : `Season ${sNum}`;
+      targetSeason = {
+        seasonNumber: sNum,
+        title: seasonTitle,
+        episodes: [],
+      };
+      seasons.push(targetSeason);
+    }
+
+    const existingEpisodes = Array.isArray(targetSeason.episodes)
+      ? [...targetSeason.episodes]
+      : [];
+    const maxEpNum = existingEpisodes.reduce(
+      (max, ep) => Math.max(max, Number(ep.episodeNumber) || 0),
+      0
+    );
+
+    let eNum;
+    const rawEpNum = body.episodeNumber;
+    if (rawEpNum !== undefined && rawEpNum !== null && String(rawEpNum).trim() !== '') {
+      const parsedEpNum = Number(rawEpNum);
+      if (!Number.isInteger(parsedEpNum) || parsedEpNum < 1) {
+        return res.status(400).json({
+          message: 'episodeNumber must be a positive whole number.',
+        });
+      }
+      if (existingEpisodes.some((ep) => Number(ep.episodeNumber) === parsedEpNum)) {
+        return res.status(409).json({
+          message: `Season ${sNum} Episode ${parsedEpNum} already exists.`,
+        });
+      }
+      eNum = parsedEpNum;
+    } else {
+      eNum = maxEpNum + 1;
+    }
+
+    const newEpisode = {
+      episodeNumber: eNum,
+      title: cleanTitle,
+      description: cleanDescription,
+      duration: cleanDuration,
+      thumbnailUrl: cleanThumb,
+      videoUrl: cleanVideoUrl,
+      videoQualities: {
+        '1080p': cleanVideoUrl,
+        '720p': null,
+        '480p': null,
+      },
+    };
+
+    existingEpisodes.push(newEpisode);
+    existingEpisodes.sort((a, b) => Number(a.episodeNumber) - Number(b.episodeNumber));
+    targetSeason.episodes = existingEpisodes;
+    seasons.sort((a, b) => Number(a.seasonNumber) - Number(b.seasonNumber));
+
+    series.type = 'series';
+    series.categoryType = 'series';
+    series.seasons = seasons;
+    series.duration = formatSeriesSummaryDuration(seasons);
+    series.markModified('seasons');
+    await series.save();
+
+    return res.status(201).json({
+      message: `Added S${sNum} E${eNum} "${cleanTitle}" to "${series.title}".`,
+      episode: newEpisode,
+      movie: serializeAdminMovie(series),
+      series: serializeAdminMovie(series),
+    });
+  } catch (err) {
+    console.error('Add series episode error:', err);
+    return res.status(500).json({ message: 'Failed to add episode.' });
+  }
+}
+
 export async function updateSeriesEpisode(req, res) {
   try {
     const { id, seasonNumber, episodeNumber } = req.params;

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   X,
   Save,
+  Plus,
   AlertCircle,
   Star,
   Film,
@@ -83,6 +84,7 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
   const [episodeTitleStatus, setEpisodeTitleStatus] = useState({});
   const [episodeThumbUploads, setEpisodeThumbUploads] = useState({});
   const [episodeUploads, setEpisodeUploads] = useState({});
+  const [addEpisodeForms, setAddEpisodeForms] = useState({});
 
   const [posterUpload, setPosterUpload] = useState({ ...EMPTY_SLOT });
   const [videoUploads, setVideoUploads] = useState({
@@ -248,6 +250,91 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     }
   };
 
+  const runVideoWasmToR2Upload = async (
+    file,
+    { skipWasm = false, allowIncompatibleVideo = false, setSlot, fallbackErrorMessage }
+  ) => {
+    if (!file) {
+      setSlot({ ...EMPTY_SLOT });
+      return null;
+    }
+
+    setError('');
+    if (!skipWasm && isFileTooLargeForWasm(file)) {
+      setSlot({ ...EMPTY_SLOT, file, status: 'size_warning' });
+      return null;
+    }
+
+    let fileToUpload = file;
+    let converted = false;
+
+    if (!skipWasm) {
+      setSlot({ ...EMPTY_SLOT, file, status: 'optimizing', stage: 'loading', percent: 0 });
+      try {
+        const res = await prepareVideoForBrowserUpload(file, {
+          allowIncompatibleVideo,
+          onStatus: ({ stage, percent }) =>
+            setSlot((prev) => ({
+              ...prev,
+              status: 'optimizing',
+              stage,
+              percent: percent ?? prev?.percent ?? 0,
+            })),
+        });
+        fileToUpload = res.file;
+        converted = res.converted;
+      } catch (err) {
+        if (err?.code === 'INCOMPATIBLE_VIDEO_CODEC') {
+          setSlot({
+            ...EMPTY_SLOT,
+            file,
+            status: 'codec_warning',
+            fromWasmError: false,
+            error: err.message,
+          });
+          return null;
+        }
+        setSlot({
+          ...EMPTY_SLOT,
+          file,
+          status: 'error',
+          fromWasmError: true,
+          error: err.message || 'In-browser audio optimization failed.',
+        });
+        return null;
+      }
+    }
+
+    setSlot({
+      ...EMPTY_SLOT,
+      file: fileToUpload,
+      status: 'uploading',
+      stage: 'uploading',
+      percent: 0,
+      converted,
+    });
+
+    try {
+      const { publicUrl } = await uploadFileToR2(fileToUpload, {
+        folder: 'videos',
+        onProgress: ({ percent }) =>
+          setSlot((prev) => ({ ...prev, percent })),
+      });
+      return { publicUrl, converted, file: fileToUpload };
+    } catch (err) {
+      setSlot({
+        ...EMPTY_SLOT,
+        file,
+        status: 'error',
+        percent: 0,
+        publicUrl: '',
+        fromWasmError: false,
+        error: err.response?.data?.message || err.message || fallbackErrorMessage,
+      });
+      return null;
+    }
+  };
+
   const handleEpisodeVideoReplace = async (
     seasonNumber,
     episodeNumber,
@@ -255,147 +342,63 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     { skipWasm = false, allowIncompatibleVideo = false } = {}
   ) => {
     const epKey = `${seasonNumber}-${episodeNumber}`;
-    if (!file) {
-      setEpisodeUploads((prev) => ({
-        ...prev,
-        [epKey]: { ...EMPTY_SLOT },
-      }));
-      return;
-    }
-
-    setError('');
-    if (!skipWasm && isFileTooLargeForWasm(file)) {
-      setEpisodeUploads((prev) => ({
-        ...prev,
-        [epKey]: { ...EMPTY_SLOT, file, status: 'size_warning' },
-      }));
-      return;
-    }
-
-    let fileToUpload = file;
-    let converted = false;
-
-    if (!skipWasm) {
-      setEpisodeUploads((prev) => ({
-        ...prev,
-        [epKey]: { ...EMPTY_SLOT, file, status: 'optimizing', stage: 'loading', percent: 0 },
-      }));
-
-      try {
-        const res = await prepareVideoForBrowserUpload(file, {
-          allowIncompatibleVideo,
-          onStatus: ({ stage, percent }) => {
-            setEpisodeUploads((prev) => ({
-              ...prev,
-              [epKey]: {
-                ...prev[epKey],
-                status: 'optimizing',
-                stage,
-                percent: percent ?? prev[epKey]?.percent ?? 0,
-              },
-            }));
-          },
-        });
-        fileToUpload = res.file;
-        converted = res.converted;
-      } catch (err) {
-        if (err?.code === 'INCOMPATIBLE_VIDEO_CODEC') {
-          setEpisodeUploads((prev) => ({
-            ...prev,
-            [epKey]: {
-              ...EMPTY_SLOT,
-              file,
-              status: 'codec_warning',
-              fromWasmError: false,
-              error: err.message,
-            },
-          }));
-          return;
-        }
-        setEpisodeUploads((prev) => ({
+    const setSlot = (updater) =>
+      setEpisodeUploads((prev) => {
+        const current = prev[epKey] || EMPTY_SLOT;
+        return {
           ...prev,
-          [epKey]: {
-            ...EMPTY_SLOT,
-            file,
-            status: 'error',
-            fromWasmError: true,
-            error: err.message || 'In-browser audio optimization failed.',
-          },
-        }));
-        return;
-      }
-    }
+          [epKey]: typeof updater === 'function' ? updater(current) : updater,
+        };
+      });
 
-    setEpisodeUploads((prev) => ({
+    const uploaded = await runVideoWasmToR2Upload(file, {
+      skipWasm,
+      allowIncompatibleVideo,
+      setSlot,
+      fallbackErrorMessage: `S${seasonNumber} E${episodeNumber} video replacement failed.`,
+    });
+    if (!uploaded) return;
+
+    setSlot((prev) => ({
       ...prev,
-      [epKey]: {
-        ...EMPTY_SLOT,
-        file: fileToUpload,
-        status: 'uploading',
-        stage: 'uploading',
-        percent: 0,
-        converted,
-      },
+      status: 'saving',
+      percent: 100,
+      publicUrl: uploaded.publicUrl,
+      error: '',
     }));
 
     try {
-      const { publicUrl } = await uploadFileToR2(fileToUpload, {
-        folder: 'videos',
-        onProgress: ({ percent }) =>
-          setEpisodeUploads((prev) => ({
-            ...prev,
-            [epKey]: { ...prev[epKey], percent },
-          })),
-      });
-
-      setEpisodeUploads((prev) => ({
-        ...prev,
-        [epKey]: {
-          ...prev[epKey],
-          status: 'saving',
-          percent: 100,
-          publicUrl,
-          error: '',
-        },
-      }));
-
       const { data } = await api.patch(
         `/admin/series/${movie._id}/seasons/${seasonNumber}/episodes/${episodeNumber}`,
-        { videoUrl: publicUrl }
+        { videoUrl: uploaded.publicUrl }
       );
 
       if (Array.isArray(data?.series?.seasons)) {
         setSeasonsState(data.series.seasons);
       }
 
-      setEpisodeUploads((prev) => ({
+      setSlot((prev) => ({
         ...prev,
-        [epKey]: {
-          ...prev[epKey],
-          status: 'done',
-          percent: 100,
-          publicUrl,
-          error: '',
-        },
+        status: 'done',
+        percent: 100,
+        publicUrl: uploaded.publicUrl,
+        error: '',
       }));
 
       onSaved?.(data.movie || data.series);
     } catch (err) {
-      setEpisodeUploads((prev) => ({
-        ...prev,
-        [epKey]: {
-          ...EMPTY_SLOT,
-          file,
-          status: 'error',
-          percent: 0,
-          publicUrl: '',
-          fromWasmError: false,
-          error:
-            err.response?.data?.message ||
-            err.message ||
-            `S${seasonNumber} E${episodeNumber} video replacement failed.`,
-        },
-      }));
+      setSlot({
+        ...EMPTY_SLOT,
+        file,
+        status: 'error',
+        percent: 0,
+        publicUrl: '',
+        fromWasmError: false,
+        error:
+          err.response?.data?.message ||
+          err.message ||
+          `S${seasonNumber} E${episodeNumber} video replacement failed.`,
+      });
     }
   };
 
@@ -523,6 +526,548 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     }
   };
 
+  const getNextEpisodeNumber = (season) => {
+    const eps = season?.episodes || [];
+    const maxEp = eps.reduce((max, ep) => Math.max(max, Number(ep.episodeNumber) || 0), 0);
+    return maxEp + 1;
+  };
+
+  const openAddEpisodeForm = (seasonNumber, nextEpNumber) => {
+    setAddEpisodeForms((prev) => ({
+      ...prev,
+      [seasonNumber]: {
+        episodeNumber: String(nextEpNumber),
+        title: '',
+        duration: '',
+        thumbUpload: { ...EMPTY_SLOT },
+        videoUpload: { ...EMPTY_SLOT },
+        submitting: false,
+        error: '',
+      },
+    }));
+  };
+
+  const closeAddEpisodeForm = (seasonNumber) => {
+    setAddEpisodeForms((prev) => {
+      const next = { ...prev };
+      delete next[seasonNumber];
+      return next;
+    });
+  };
+
+  const updateAddEpisodeDraft = (seasonNumber, updater) => {
+    setAddEpisodeForms((prev) => {
+      const current = prev[seasonNumber];
+      if (!current) return prev;
+      return {
+        ...prev,
+        [seasonNumber]:
+          typeof updater === 'function' ? updater(current) : { ...current, ...updater },
+      };
+    });
+  };
+
+  const handleNewEpisodeThumbUpload = async (seasonNumber, file) => {
+    if (!file) {
+      updateAddEpisodeDraft(seasonNumber, { thumbUpload: { ...EMPTY_SLOT } });
+      return;
+    }
+
+    updateAddEpisodeDraft(seasonNumber, {
+      error: '',
+      thumbUpload: { ...EMPTY_SLOT, file, status: 'uploading', percent: 0 },
+    });
+
+    try {
+      const { publicUrl } = await uploadFileToR2(file, {
+        folder: 'posters',
+        onProgress: ({ percent }) =>
+          updateAddEpisodeDraft(seasonNumber, (cur) => ({
+            ...cur,
+            thumbUpload: { ...cur.thumbUpload, percent },
+          })),
+      });
+
+      updateAddEpisodeDraft(seasonNumber, (cur) => ({
+        ...cur,
+        thumbUpload: {
+          ...cur.thumbUpload,
+          status: 'done',
+          percent: 100,
+          publicUrl,
+          error: '',
+        },
+      }));
+    } catch (err) {
+      updateAddEpisodeDraft(seasonNumber, (cur) => ({
+        ...cur,
+        thumbUpload: {
+          ...EMPTY_SLOT,
+          file,
+          status: 'error',
+          percent: 0,
+          error: err.response?.data?.message || err.message || 'Thumbnail upload to R2 failed.',
+        },
+      }));
+    }
+  };
+
+  const handleNewEpisodeVideoUpload = async (
+    seasonNumber,
+    file,
+    { skipWasm = false, allowIncompatibleVideo = false } = {}
+  ) => {
+    const setSlot = (updater) =>
+      updateAddEpisodeDraft(seasonNumber, (cur) => ({
+        ...cur,
+        error: '',
+        videoUpload:
+          typeof updater === 'function' ? updater(cur.videoUpload) : updater,
+      }));
+
+    const uploaded = await runVideoWasmToR2Upload(file, {
+      skipWasm,
+      allowIncompatibleVideo,
+      setSlot,
+      fallbackErrorMessage: 'Episode video upload to R2 failed.',
+    });
+    if (!uploaded) return;
+
+    setSlot((prev) => ({
+      ...prev,
+      status: 'done',
+      percent: 100,
+      publicUrl: uploaded.publicUrl,
+      error: '',
+    }));
+  };
+
+  const handleAddEpisodeSubmit = async (seasonNumber) => {
+    const draft = addEpisodeForms[seasonNumber];
+    if (!draft || draft.submitting) return;
+
+    const epNum = Number(draft.episodeNumber);
+    if (!Number.isInteger(epNum) || epNum < 1) {
+      updateAddEpisodeDraft(seasonNumber, {
+        error: 'Episode number must be a positive whole number.',
+      });
+      return;
+    }
+
+    const cleanTitle = draft.title.trim();
+    if (!cleanTitle) {
+      updateAddEpisodeDraft(seasonNumber, { error: 'Episode title is required.' });
+      return;
+    }
+
+    if (
+      draft.thumbUpload.status === 'uploading' ||
+      ['optimizing', 'uploading'].includes(draft.videoUpload.status)
+    ) {
+      updateAddEpisodeDraft(seasonNumber, {
+        error: 'Please wait for the active Cloudflare R2 upload to finish.',
+      });
+      return;
+    }
+
+    if (!draft.videoUpload.publicUrl) {
+      updateAddEpisodeDraft(seasonNumber, {
+        error: 'Please upload an episode video to Cloudflare R2 before adding.',
+      });
+      return;
+    }
+
+    setError('');
+    updateAddEpisodeDraft(seasonNumber, { submitting: true, error: '' });
+
+    try {
+      const payload = {
+        episodeNumber: epNum,
+        title: cleanTitle,
+        duration: draft.duration.trim(),
+        videoUrl: draft.videoUpload.publicUrl,
+      };
+      if (draft.thumbUpload.publicUrl) {
+        payload.thumbnailUrl = draft.thumbUpload.publicUrl;
+      }
+
+      const { data } = await api.post(
+        `/admin/series/${movie._id}/seasons/${seasonNumber}/episodes`,
+        payload
+      );
+
+      if (Array.isArray(data?.series?.seasons)) {
+        setSeasonsState(data.series.seasons);
+      }
+      if (data?.series?.duration) {
+        setDuration(data.series.duration);
+      }
+
+      const savedEp = data?.episode;
+      if (savedEp?.episodeNumber) {
+        setEpisodeTitles((prev) => ({
+          ...prev,
+          [`${seasonNumber}-${savedEp.episodeNumber}`]: savedEp.title || cleanTitle,
+        }));
+      }
+
+      closeAddEpisodeForm(seasonNumber);
+      onSaved?.(data.movie || data.series);
+    } catch (err) {
+      updateAddEpisodeDraft(seasonNumber, {
+        submitting: false,
+        error:
+          err.response?.data?.message ||
+          err.message ||
+          `Failed to add episode to Season ${seasonNumber}.`,
+      });
+    }
+  };
+
+  const renderVideoUploadFeedback = (
+    slot,
+    { onCancel, onRetry, onSkipWasm, onUploadAnyway, doneText }
+  ) => (
+    <>
+      {(slot.status === 'optimizing' ||
+        slot.status === 'uploading' ||
+        slot.status === 'saving') && (
+        <div className="space-y-1">
+          <div
+            className={`flex items-center justify-between text-[11px] ${
+              slot.status === 'optimizing'
+                ? 'text-amber-300'
+                : slot.status === 'saving'
+                ? 'text-emerald-300'
+                : 'text-[#E50914]'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              {slot.status === 'optimizing'
+                ? slot.stage === 'loading'
+                  ? 'Loading FFmpeg...'
+                  : slot.stage === 'probing'
+                  ? 'Checking video & audio...'
+                  : 'Optimizing audio...'
+                : slot.status === 'saving'
+                ? 'Saving episode to MongoDB...'
+                : 'Uploading to Cloudflare R2...'}
+            </span>
+            <span>{slot.percent}%</span>
+          </div>
+          <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+            <div
+              className={`h-full transition-all ${
+                slot.status === 'optimizing'
+                  ? 'bg-amber-400'
+                  : slot.status === 'saving'
+                  ? 'bg-emerald-400'
+                  : 'bg-[#E50914]'
+              }`}
+              style={{
+                width: `${
+                  slot.status === 'optimizing' && slot.stage !== 'converting'
+                    ? 15
+                    : slot.percent
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {slot.status === 'codec_warning' && (
+        <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[11px] text-amber-100">
+          <p>{slot.error}</p>
+          <div className="flex gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="bg-white/15 hover:bg-white/25 text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
+            >
+              Cancel &amp; Fix Locally
+            </button>
+            <button
+              type="button"
+              onClick={onUploadAnyway}
+              className="bg-[#E50914] text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
+            >
+              Upload Anyway
+            </button>
+          </div>
+        </div>
+      )}
+
+      {slot.status === 'size_warning' && (
+        <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[11px] text-amber-100">
+          <p className="inline-flex items-center gap-1 font-semibold">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            File exceeds ~1.5 GB. Skip browser FFmpeg check?
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onSkipWasm}
+              className="bg-[#E50914] text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
+            >
+              Upload As-Is
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="bg-white/15 text-white px-2.5 py-1 rounded cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {slot.status === 'done' && (
+        <p className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
+          <CheckCircle2 className="w-3.5 h-3.5" />
+          {doneText}
+        </p>
+      )}
+
+      {slot.status === 'error' && (
+        <div className="text-[11px] text-red-300 space-y-1 break-words">
+          <p>{slot.error}</p>
+          <div className="flex gap-2">
+            {slot.file && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="underline text-white font-semibold cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+            {slot.fromWasmError && slot.file && (
+              <button
+                type="button"
+                onClick={onSkipWasm}
+                className="underline text-amber-300 font-semibold cursor-pointer"
+              >
+                Upload As-Is
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  const renderAddEpisodeForm = (seasonNumber) => {
+    const draft = addEpisodeForms[seasonNumber];
+    if (!draft) return null;
+
+    const busy =
+      draft.submitting ||
+      draft.thumbUpload.status === 'uploading' ||
+      ['optimizing', 'uploading'].includes(draft.videoUpload.status);
+
+    return (
+      <div className="bg-[#181818] border border-[#E50914]/40 rounded-lg p-3 space-y-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-white flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5 text-[#E50914]" />
+            New Episode — Season {seasonNumber}
+          </span>
+          <button
+            type="button"
+            onClick={() => closeAddEpisodeForm(seasonNumber)}
+            disabled={draft.submitting}
+            className="text-neutral-400 hover:text-white p-0.5 rounded transition cursor-pointer disabled:opacity-50"
+            aria-label="Cancel add episode"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <div>
+            <label className="block text-[10px] text-neutral-400 mb-1">Episode # *</label>
+            <input
+              type="number"
+              min="1"
+              value={draft.episodeNumber}
+              onChange={(e) =>
+                updateAddEpisodeDraft(seasonNumber, { episodeNumber: e.target.value, error: '' })
+              }
+              className="w-full bg-[#121212] border border-white/15 focus:border-[#E50914] rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-[10px] text-neutral-400 mb-1">Episode Title *</label>
+            <input
+              type="text"
+              value={draft.title}
+              onChange={(e) =>
+                updateAddEpisodeDraft(seasonNumber, { title: e.target.value, error: '' })
+              }
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddEpisodeSubmit(seasonNumber);
+                }
+              }}
+              placeholder={`Episode ${draft.episodeNumber || ''} title`}
+              className="w-full bg-[#121212] border border-white/15 focus:border-[#E50914] rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] text-neutral-400 mb-1">Duration</label>
+            <input
+              type="text"
+              value={draft.duration}
+              onChange={(e) =>
+                updateAddEpisodeDraft(seasonNumber, { duration: e.target.value })
+              }
+              placeholder="e.g. 84m"
+              className="w-full bg-[#121212] border border-white/15 focus:border-[#E50914] rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="bg-[#121212] border border-white/10 rounded-md p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-neutral-300">
+                Thumbnail (Optional)
+              </span>
+              <label className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold cursor-pointer">
+                <ImagePlus className="w-3 h-3" />
+                <span>{draft.thumbUpload.publicUrl ? 'Change' : 'Upload'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    const chosen = e.target.files?.[0] || null;
+                    e.target.value = '';
+                    if (chosen) handleNewEpisodeThumbUpload(seasonNumber, chosen);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {draft.thumbUpload.publicUrl && (
+              <div className="w-24 aspect-video rounded overflow-hidden border border-white/10 bg-black">
+                <img
+                  src={resolveMediaUrl(draft.thumbUpload.publicUrl)}
+                  alt="New episode thumbnail preview"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+
+            {draft.thumbUpload.status === 'uploading' && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-sky-300">
+                  <span className="inline-flex items-center gap-1">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Uploading thumbnail...
+                  </span>
+                  <span>{draft.thumbUpload.percent}%</span>
+                </div>
+                <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-sky-400 transition-all"
+                    style={{ width: `${draft.thumbUpload.percent}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {draft.thumbUpload.status === 'done' && (
+              <p className="text-[11px] text-emerald-400 font-semibold">
+                Thumbnail uploaded to R2 ✓
+              </p>
+            )}
+
+            {draft.thumbUpload.status === 'error' && (
+              <p className="text-[11px] text-red-300">{draft.thumbUpload.error}</p>
+            )}
+          </div>
+
+          <div className="bg-[#121212] border border-white/10 rounded-md p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-neutral-300">
+                Video File * (R2)
+              </span>
+              <label className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/10 hover:bg-[#E50914] text-white text-[11px] font-semibold cursor-pointer transition">
+                <UploadCloud className="w-3 h-3" />
+                <span>{draft.videoUpload.publicUrl ? 'Change Video' : 'Select Video'}</span>
+                <input
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv"
+                  onChange={(e) => {
+                    const chosen = e.target.files?.[0] || null;
+                    e.target.value = '';
+                    if (chosen) handleNewEpisodeVideoUpload(seasonNumber, chosen);
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {renderVideoUploadFeedback(draft.videoUpload, {
+              onCancel: () => handleNewEpisodeVideoUpload(seasonNumber, null),
+              onRetry: () =>
+                handleNewEpisodeVideoUpload(seasonNumber, draft.videoUpload.file),
+              onSkipWasm: () =>
+                handleNewEpisodeVideoUpload(seasonNumber, draft.videoUpload.file, {
+                  skipWasm: true,
+                }),
+              onUploadAnyway: () =>
+                handleNewEpisodeVideoUpload(seasonNumber, draft.videoUpload.file, {
+                  allowIncompatibleVideo: true,
+                }),
+              doneText: draft.videoUpload.converted
+                ? 'AAC Fixed & Uploaded to R2 ✓'
+                : 'Video Ready on R2 ✓',
+            })}
+          </div>
+        </div>
+
+        {draft.error && (
+          <div className="bg-red-500/15 border border-red-500/40 text-red-200 px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 text-red-400" />
+            <span>{draft.error}</span>
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => closeAddEpisodeForm(seasonNumber)}
+            disabled={draft.submitting}
+            className="px-3 py-1.5 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white transition cursor-pointer disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => handleAddEpisodeSubmit(seasonNumber)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#E50914] hover:bg-[#f40612] disabled:opacity-60 text-[11px] font-bold text-white transition cursor-pointer disabled:cursor-not-allowed"
+          >
+            {draft.submitting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
+            )}
+            <span>{draft.submitting ? 'Adding Episode...' : 'Add Episode'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const isUploading =
     posterUpload.status === 'uploading' ||
     Object.values(videoUploads).some((v) => ['optimizing', 'uploading'].includes(v.status)) ||
@@ -532,7 +1077,14 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     Object.values(episodeThumbUploads).some((v) =>
       ['uploading', 'saving'].includes(v?.status)
     ) ||
-    Object.values(episodeTitleStatus).some((v) => v?.status === 'saving');
+    Object.values(episodeTitleStatus).some((v) => v?.status === 'saving') ||
+    Object.values(addEpisodeForms).some(
+      (f) =>
+        f &&
+        (f.submitting ||
+          f.thumbUpload?.status === 'uploading' ||
+          ['optimizing', 'uploading'].includes(f.videoUpload?.status))
+    );
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -845,16 +1397,30 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                   Manage Episodes (Direct to R2)
                 </label>
                 <span className="text-[11px] text-neutral-400">
-                  Replaces only the selected episode&apos;s video URL
+                  Edit, upload, or add episodes directly to Cloudflare R2
                 </span>
               </div>
 
               {seasonsState.length === 0 ? (
-                <p className="text-xs text-neutral-400 bg-[#121212] border border-white/10 rounded-lg p-3">
-                  No seasons found on this TV Series yet.
-                </p>
+                <div className="bg-[#121212] border border-white/10 rounded-lg p-3 space-y-2.5">
+                  <p className="text-xs text-neutral-400">
+                    No seasons found on this TV Series yet.
+                  </p>
+                  {addEpisodeForms[1] ? (
+                    renderAddEpisodeForm(1)
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openAddEpisodeForm(1, 1)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-dashed border-white/25 hover:border-[#E50914] bg-[#181818] text-xs font-semibold text-white transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-[#E50914]" />
+                      <span>Add Episode (Season 1)</span>
+                    </button>
+                  )}
+                </div>
               ) : (
-                <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
                   {seasonsState.map((season) => (
                     <div
                       key={season.seasonNumber}
@@ -1087,177 +1653,59 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                                 </div>
                               )}
 
-                              {(epSlot.status === 'optimizing' ||
-                                epSlot.status === 'uploading' ||
-                                epSlot.status === 'saving') && (
-                                <div className="space-y-1">
-                                  <div
-                                    className={`flex items-center justify-between text-[11px] ${
-                                      epSlot.status === 'optimizing'
-                                        ? 'text-amber-300'
-                                        : epSlot.status === 'saving'
-                                        ? 'text-emerald-300'
-                                        : 'text-[#E50914]'
-                                    }`}
-                                  >
-                                    <span className="inline-flex items-center gap-1">
-                                      <Loader2 className="w-3 h-3 animate-spin" />
-                                      {epSlot.status === 'optimizing'
-                                        ? epSlot.stage === 'loading'
-                                          ? 'Loading FFmpeg...'
-                                          : epSlot.stage === 'probing'
-                                          ? 'Checking video & audio...'
-                                          : 'Optimizing audio...'
-                                        : epSlot.status === 'saving'
-                                        ? 'Saving episode to MongoDB...'
-                                        : 'Uploading to Cloudflare R2...'}
-                                    </span>
-                                    <span>{epSlot.percent}%</span>
-                                  </div>
-                                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-                                    <div
-                                      className={`h-full transition-all ${
-                                        epSlot.status === 'optimizing'
-                                          ? 'bg-amber-400'
-                                          : epSlot.status === 'saving'
-                                          ? 'bg-emerald-400'
-                                          : 'bg-[#E50914]'
-                                      }`}
-                                      style={{
-                                        width: `${
-                                          epSlot.status === 'optimizing' &&
-                                          epSlot.stage !== 'converting'
-                                            ? 15
-                                            : epSlot.percent
-                                        }%`,
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              )}
-
-                              {epSlot.status === 'codec_warning' && (
-                                <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[11px] text-amber-100">
-                                  <p>{epSlot.error}</p>
-                                  <div className="flex gap-2 flex-wrap">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleEpisodeVideoReplace(
-                                          season.seasonNumber,
-                                          ep.episodeNumber,
-                                          null
-                                        )
-                                      }
-                                      className="bg-white/15 hover:bg-white/25 text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
-                                    >
-                                      Cancel &amp; Fix Locally
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleEpisodeVideoReplace(
-                                          season.seasonNumber,
-                                          ep.episodeNumber,
-                                          epSlot.file,
-                                          { allowIncompatibleVideo: true }
-                                        )
-                                      }
-                                      className="bg-[#E50914] text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
-                                    >
-                                      Upload Anyway
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              {epSlot.status === 'size_warning' && (
-                                <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[11px] text-amber-100">
-                                  <p className="inline-flex items-center gap-1 font-semibold">
-                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                    File exceeds ~1.5 GB. Skip browser FFmpeg check?
-                                  </p>
-                                  <div className="flex gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleEpisodeVideoReplace(
-                                          season.seasonNumber,
-                                          ep.episodeNumber,
-                                          epSlot.file,
-                                          { skipWasm: true }
-                                        )
-                                      }
-                                      className="bg-[#E50914] text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
-                                    >
-                                      Upload As-Is
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleEpisodeVideoReplace(
-                                          season.seasonNumber,
-                                          ep.episodeNumber,
-                                          null
-                                        )
-                                      }
-                                      className="bg-white/15 text-white px-2.5 py-1 rounded cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              {epSlot.status === 'done' && (
-                                <p className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  {epSlot.converted
-                                    ? 'AAC Fixed, Uploaded to R2 & Saved ✓'
-                                    : 'Episode Video Replaced & Saved ✓'}
-                                </p>
-                              )}
-
-                              {epSlot.status === 'error' && (
-                                <div className="text-[11px] text-red-300 space-y-1 break-words">
-                                  <p>{epSlot.error}</p>
-                                  <div className="flex gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleEpisodeVideoReplace(
-                                          season.seasonNumber,
-                                          ep.episodeNumber,
-                                          epSlot.file
-                                        )
-                                      }
-                                      className="underline text-white font-semibold cursor-pointer"
-                                    >
-                                      Retry
-                                    </button>
-                                    {epSlot.fromWasmError && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          handleEpisodeVideoReplace(
-                                            season.seasonNumber,
-                                            ep.episodeNumber,
-                                            epSlot.file,
-                                            { skipWasm: true }
-                                          )
-                                        }
-                                        className="underline text-amber-300 font-semibold cursor-pointer"
-                                      >
-                                        Upload As-Is
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
+                              {renderVideoUploadFeedback(epSlot, {
+                                onCancel: () =>
+                                  handleEpisodeVideoReplace(
+                                    season.seasonNumber,
+                                    ep.episodeNumber,
+                                    null
+                                  ),
+                                onRetry: () =>
+                                  handleEpisodeVideoReplace(
+                                    season.seasonNumber,
+                                    ep.episodeNumber,
+                                    epSlot.file
+                                  ),
+                                onSkipWasm: () =>
+                                  handleEpisodeVideoReplace(
+                                    season.seasonNumber,
+                                    ep.episodeNumber,
+                                    epSlot.file,
+                                    { skipWasm: true }
+                                  ),
+                                onUploadAnyway: () =>
+                                  handleEpisodeVideoReplace(
+                                    season.seasonNumber,
+                                    ep.episodeNumber,
+                                    epSlot.file,
+                                    { allowIncompatibleVideo: true }
+                                  ),
+                                doneText: epSlot.converted
+                                  ? 'AAC Fixed, Uploaded to R2 & Saved ✓'
+                                  : 'Episode Video Replaced & Saved ✓',
+                              })}
                             </div>
                           );
                         })}
                       </div>
+
+                      {addEpisodeForms[season.seasonNumber] ? (
+                        renderAddEpisodeForm(season.seasonNumber)
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openAddEpisodeForm(
+                              season.seasonNumber,
+                              getNextEpisodeNumber(season)
+                            )
+                          }
+                          className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border border-dashed border-white/20 hover:border-[#E50914] bg-[#181818] hover:bg-[#1f1f1f] text-xs font-semibold text-neutral-200 hover:text-white transition cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-[#E50914]" />
+                          <span>Add Episode</span>
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
