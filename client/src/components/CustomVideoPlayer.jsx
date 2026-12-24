@@ -124,19 +124,30 @@ export default function CustomVideoPlayer({
     lastSavedProgressRef.current = 0;
   }, [movie?._id]);
 
-  // Sync fullscreen state with browser events
+  // Sync fullscreen state with standard, WebKit, and iOS <video> events
   useEffect(() => {
+    const video = videoRef.current;
     const onFullscreenChange = () => {
-      const fsElement = document.fullscreenElement || document.webkitFullscreenElement;
+      const fsElement =
+        document.fullscreenElement ||
+        document.webkitFullscreenElement ||
+        video?.webkitDisplayingFullscreen;
       setIsFullscreen(Boolean(fsElement));
     };
+    const onBeginNativeFs = () => setIsFullscreen(true);
+    const onEndNativeFs = () => setIsFullscreen(false);
+
     document.addEventListener('fullscreenchange', onFullscreenChange);
     document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    video?.addEventListener('webkitbeginfullscreen', onBeginNativeFs);
+    video?.addEventListener('webkitendfullscreen', onEndNativeFs);
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+      video?.removeEventListener('webkitbeginfullscreen', onBeginNativeFs);
+      video?.removeEventListener('webkitendfullscreen', onEndNativeFs);
     };
-  }, []);
+  }, [movie?._id]);
 
   // Apply playback rate and >4x graceful audio muting
   const applyPlaybackSpeed = useCallback(
@@ -214,25 +225,41 @@ export default function CustomVideoPlayer({
 
   const toggleFullscreen = useCallback(async () => {
     const container = containerRef.current;
-    if (!container) return;
+    const video = videoRef.current;
+    if (!container && !video) return;
 
     try {
       const fsElement = document.fullscreenElement || document.webkitFullscreenElement;
-      if (!fsElement) {
-        if (container.requestFullscreen) {
+      const inNativeVideoFs = Boolean(video?.webkitDisplayingFullscreen);
+
+      if (!fsElement && !inNativeVideoFs) {
+        if (container?.requestFullscreen) {
           await container.requestFullscreen();
-        } else if (container.webkitRequestFullscreen) {
+        } else if (container?.webkitRequestFullscreen) {
           container.webkitRequestFullscreen();
+        } else if (video?.webkitEnterFullscreen) {
+          // iOS Safari fallback: native <video> fullscreen
+          video.webkitEnterFullscreen();
         }
       } else {
-        if (document.exitFullscreen) {
+        if (fsElement && document.exitFullscreen) {
           await document.exitFullscreen();
-        } else if (document.webkitExitFullscreen) {
+        } else if (fsElement && document.webkitExitFullscreen) {
           document.webkitExitFullscreen();
+        } else if (inNativeVideoFs && video?.webkitExitFullscreen) {
+          video.webkitExitFullscreen();
         }
       }
     } catch (err) {
-      console.warn('Fullscreen toggle failed:', err);
+      if (video?.webkitEnterFullscreen) {
+        try {
+          video.webkitEnterFullscreen();
+        } catch {
+          console.warn('Fullscreen toggle fallback failed:', err);
+        }
+      } else {
+        console.warn('Fullscreen toggle failed:', err);
+      }
     }
     resetHideTimer();
   }, [resetHideTimer]);
@@ -496,6 +523,66 @@ export default function CustomVideoPlayer({
   const playedPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPercent = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
 
+  const renderSpeedControl = (direction = 'up') => (
+    <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        onClick={() => setActiveMenu((prev) => (prev === 'speed' ? null : 'speed'))}
+        aria-label="Playback speed"
+        className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer shrink-0 ${
+          activeMenu === 'speed' || playbackSpeed !== 1
+            ? 'bg-[#E50914] text-white'
+            : 'bg-white/10 hover:bg-white/20 text-white'
+        }`}
+      >
+        <Gauge className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+        <span>{playbackSpeed}x</span>
+      </button>
+
+      {activeMenu === 'speed' && (
+        <div
+          className={`absolute right-0 w-44 sm:w-48 bg-[#181818]/95 backdrop-blur-md border border-white/15 rounded-xl py-1.5 sm:py-2 shadow-2xl z-40 ${
+            direction === 'down' ? 'top-full mt-1.5' : 'bottom-full mb-2'
+          }`}
+        >
+          <div className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-400 border-b border-white/10">
+            Playback Speed
+          </div>
+          <div className={`${direction === 'down' ? 'max-h-24' : 'max-h-64'} overflow-y-auto py-1`}>
+            {PLAYBACK_SPEEDS.map((speed) => {
+              const active = playbackSpeed === speed;
+              return (
+                <button
+                  key={speed}
+                  type="button"
+                  onClick={() => {
+                    applyPlaybackSpeed(speed);
+                    setActiveMenu(null);
+                  }}
+                  className={`w-full px-3.5 py-1.5 sm:py-2 text-left text-xs sm:text-sm flex items-center justify-between transition cursor-pointer ${
+                    active
+                      ? 'bg-[#E50914]/20 text-white font-bold'
+                      : 'text-neutral-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span>{speed}x</span>
+                    {speed > 4 && (
+                      <span className="text-[10px] font-medium text-amber-300 bg-amber-500/15 px-1.5 py-0.5 rounded">
+                        Muted
+                      </span>
+                    )}
+                  </span>
+                  {active && <Check className="w-4 h-4 text-[#E50914]" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div
       ref={containerRef}
@@ -543,38 +630,41 @@ export default function CustomVideoPlayer({
 
       {/* Top Gradient & Title Header */}
       <div
-        className={`absolute top-0 inset-x-0 z-20 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-4 sm:px-6 pt-4 pb-10 transition-opacity duration-300 flex items-center justify-between gap-4 ${
+        className={`absolute top-0 inset-x-0 z-30 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-3 sm:px-6 pt-3 sm:pt-4 pb-8 sm:pb-10 transition-opacity duration-300 flex items-center justify-between gap-2 sm:gap-4 ${
           showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
               aria-label="Back to browse"
-              className="p-2 rounded-full bg-black/50 hover:bg-[#E50914] text-white transition cursor-pointer shrink-0"
+              className="p-1.5 sm:p-2 rounded-full bg-black/50 hover:bg-[#E50914] text-white transition cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
           )}
           <div className="min-w-0">
-            <h2 className="text-base sm:text-xl font-bold text-white truncate">
+            <h2 className="text-sm sm:text-xl font-bold text-white truncate">
               {movie?.title}
             </h2>
-            <p className="text-xs text-neutral-300 flex items-center gap-2">
+            <p className="text-[11px] sm:text-xs text-neutral-300 flex items-center gap-1.5 sm:gap-2">
               <span>{currentQuality}</span>
               <span>•</span>
               <span>{playbackSpeed}x</span>
               {autoMutedForSpeed && (
                 <>
                   <span>•</span>
-                  <span className="text-amber-300 font-medium">Audio muted above 4x</span>
+                  <span className="text-amber-300 font-medium truncate">Muted &gt;4x</span>
                 </>
               )}
             </p>
           </div>
         </div>
+
+        {/* Mobile Speed Trigger moved to Top Header to keep Bottom Bar uncrowded */}
+        <div className="sm:hidden shrink-0">{renderSpeedControl('down')}</div>
       </div>
 
       {/* Loading / Buffering / Quality Switching Spinner */}
@@ -630,7 +720,7 @@ export default function CustomVideoPlayer({
       {/* Bottom Netflix-Style Control Bar */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`absolute bottom-0 inset-x-0 z-30 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-3 sm:px-6 pt-12 pb-3 sm:pb-4 transition-opacity duration-300 ${
+        className={`absolute bottom-0 inset-x-0 z-30 bg-gradient-to-t from-black/95 via-black/75 to-transparent px-2 sm:px-6 pt-10 sm:pt-12 pb-2 sm:pb-4 transition-opacity duration-300 ${
           showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       >
@@ -691,16 +781,16 @@ export default function CustomVideoPlayer({
         </div>
 
         {/* Bottom Controls Row */}
-        <div className="flex items-center justify-between gap-2 sm:gap-4">
-          {/* Left Controls: Play/Pause, -10s, +10s, Volume, Time */}
-          <div className="flex items-center gap-1 sm:gap-3">
+        <div className="flex items-center justify-between gap-1.5 sm:gap-4 min-w-0">
+          {/* Left Controls: Play/Pause, -10s/+10s (sm+), Volume/Mute, Time */}
+          <div className="flex items-center gap-0.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={togglePlay}
               aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="p-2 rounded-lg text-white hover:text-[#E50914] hover:bg-white/10 transition cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-lg text-white hover:text-[#E50914] hover:bg-white/10 transition cursor-pointer shrink-0"
             >
-              {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current" />}
+              {isPlaying ? <Pause className="w-4 h-4 sm:w-5 sm:h-5 fill-current" /> : <Play className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />}
             </button>
 
             <button
@@ -708,7 +798,7 @@ export default function CustomVideoPlayer({
               onClick={() => skipBy(-10)}
               aria-label="Rewind 10 seconds"
               title="Rewind 10s (Left Arrow)"
-              className="hidden xs:inline-flex sm:inline-flex items-center gap-0.5 p-2 rounded-lg text-neutral-200 hover:text-white hover:bg-white/10 transition cursor-pointer text-xs font-bold"
+              className="hidden sm:inline-flex items-center gap-0.5 p-2 rounded-lg text-neutral-200 hover:text-white hover:bg-white/10 transition cursor-pointer text-xs font-bold shrink-0"
             >
               <RotateCcw className="w-4 h-4" />
               <span className="text-[10px]">10</span>
@@ -719,14 +809,14 @@ export default function CustomVideoPlayer({
               onClick={() => skipBy(10)}
               aria-label="Forward 10 seconds"
               title="Forward 10s (Right Arrow)"
-              className="hidden xs:inline-flex sm:inline-flex items-center gap-0.5 p-2 rounded-lg text-neutral-200 hover:text-white hover:bg-white/10 transition cursor-pointer text-xs font-bold"
+              className="hidden sm:inline-flex items-center gap-0.5 p-2 rounded-lg text-neutral-200 hover:text-white hover:bg-white/10 transition cursor-pointer text-xs font-bold shrink-0"
             >
               <RotateCw className="w-4 h-4" />
               <span className="text-[10px]">10</span>
             </button>
 
-            {/* Volume / Mute + Slider */}
-            <div className="flex items-center gap-1.5 group/vol">
+            {/* Volume / Mute + Desktop Slider */}
+            <div className="flex items-center sm:gap-1.5 group/vol shrink-0">
               <button
                 type="button"
                 onClick={toggleMute}
@@ -738,20 +828,20 @@ export default function CustomVideoPlayer({
                     ? 'Unmute (M)'
                     : 'Mute (M)'
                 }
-                className={`p-2 rounded-lg transition cursor-pointer ${
+                className={`p-1.5 sm:p-2 rounded-lg transition cursor-pointer ${
                   autoMutedForSpeed
                     ? 'text-amber-400 hover:bg-white/10'
                     : 'text-white hover:text-[#E50914] hover:bg-white/10'
                 }`}
               >
                 {autoMutedForSpeed ? (
-                  <VolumeOff className="w-5 h-5" />
+                  <VolumeOff className="w-4 h-4 sm:w-5 sm:h-5" />
                 ) : isMuted || volume === 0 ? (
-                  <VolumeX className="w-5 h-5" />
+                  <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" />
                 ) : volume < 0.5 ? (
-                  <Volume1 className="w-5 h-5" />
+                  <Volume1 className="w-4 h-4 sm:w-5 sm:h-5" />
                 ) : (
-                  <Volume2 className="w-5 h-5" />
+                  <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
                 )}
               </button>
 
@@ -763,99 +853,47 @@ export default function CustomVideoPlayer({
                 value={isMuted ? 0 : volume}
                 onChange={(e) => handleVolumeChange(e.target.value)}
                 aria-label="Volume"
-                className="w-0 sm:w-16 md:w-20 opacity-0 sm:opacity-100 group-hover/vol:w-20 group-hover/vol:opacity-100 transition-all accent-[#E50914] cursor-pointer h-1"
+                className="hidden sm:block w-16 md:w-20 opacity-100 transition-all accent-[#E50914] cursor-pointer h-1"
               />
             </div>
 
             {/* Time Display */}
-            <div className="text-xs sm:text-sm font-medium text-neutral-200 tabular-nums ml-1">
+            <div className="text-[11px] sm:text-sm font-medium text-neutral-200 tabular-nums whitespace-nowrap ml-0.5 sm:ml-1 truncate">
               <span>{formatTime(currentTime)}</span>
-              <span className="text-neutral-500 mx-1">/</span>
+              <span className="text-neutral-500 mx-0.5 sm:mx-1">/</span>
               <span className="text-neutral-400">{formatTime(duration)}</span>
             </div>
           </div>
 
-          {/* Right Controls: Speed Menu (1x-7x), Quality Settings, Fullscreen */}
-          <div className="flex items-center gap-1.5 sm:gap-2.5 relative">
+          {/* Right Controls: Speed Menu (sm+), Quality Settings, Fullscreen */}
+          <div className="flex items-center gap-1 sm:gap-2.5 relative shrink-0">
             {autoMutedForSpeed && (
               <span className="hidden lg:inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded">
                 Audio muted &gt;4x
               </span>
             )}
 
-            {/* Playback Speed Menu */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setActiveMenu((prev) => (prev === 'speed' ? null : 'speed'))}
-                aria-label="Playback speed"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
-                  activeMenu === 'speed' || playbackSpeed !== 1
-                    ? 'bg-[#E50914] text-white'
-                    : 'bg-white/10 hover:bg-white/20 text-white'
-                }`}
-              >
-                <Gauge className="w-4 h-4" />
-                <span>{playbackSpeed}x</span>
-              </button>
-
-              {activeMenu === 'speed' && (
-                <div className="absolute bottom-full right-0 mb-2 w-48 bg-[#181818]/95 backdrop-blur-md border border-white/15 rounded-xl py-2 shadow-2xl z-40">
-                  <div className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-400 border-b border-white/10">
-                    Playback Speed
-                  </div>
-                  <div className="max-h-64 overflow-y-auto py-1">
-                    {PLAYBACK_SPEEDS.map((speed) => {
-                      const active = playbackSpeed === speed;
-                      return (
-                        <button
-                          key={speed}
-                          type="button"
-                          onClick={() => {
-                            applyPlaybackSpeed(speed);
-                            setActiveMenu(null);
-                          }}
-                          className={`w-full px-3.5 py-2 text-left text-xs sm:text-sm flex items-center justify-between transition cursor-pointer ${
-                            active
-                              ? 'bg-[#E50914]/20 text-white font-bold'
-                              : 'text-neutral-200 hover:bg-white/10'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2">
-                            <span>{speed}x</span>
-                            {speed > 4 && (
-                              <span className="text-[10px] font-medium text-amber-300 bg-amber-500/15 px-1.5 py-0.5 rounded">
-                                Muted
-                              </span>
-                            )}
-                          </span>
-                          {active && <Check className="w-4 h-4 text-[#E50914]" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+            {/* Desktop Playback Speed Menu */}
+            <div className="hidden sm:block">{renderSpeedControl('up')}</div>
 
             {/* Quality Selector Menu (Settings Icon) */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setActiveMenu((prev) => (prev === 'quality' ? null : 'quality'))}
                 aria-label="Video quality settings"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition cursor-pointer ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-[11px] sm:text-sm font-bold transition cursor-pointer shrink-0 ${
                   activeMenu === 'quality'
                     ? 'bg-[#E50914] text-white'
                     : 'bg-white/10 hover:bg-white/20 text-white'
                 }`}
               >
-                <Settings className="w-4 h-4" />
+                <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 <span>{currentQuality}</span>
               </button>
 
               {activeMenu === 'quality' && (
-                <div className="absolute bottom-full right-0 mb-2 w-52 bg-[#181818]/95 backdrop-blur-md border border-white/15 rounded-xl py-2 shadow-2xl z-40">
+                <div className="absolute bottom-full right-0 mb-2 w-48 sm:w-52 bg-[#181818]/95 backdrop-blur-md border border-white/15 rounded-xl py-2 shadow-2xl z-40">
                   <div className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-neutral-400 border-b border-white/10">
                     Stream Quality
                   </div>
@@ -906,9 +944,13 @@ export default function CustomVideoPlayer({
               onClick={toggleFullscreen}
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
               title="Fullscreen (F)"
-              className="p-2 rounded-lg text-white hover:text-[#E50914] hover:bg-white/10 transition cursor-pointer"
+              className="p-1.5 sm:p-2 rounded-lg text-white hover:text-[#E50914] hover:bg-white/10 transition cursor-pointer shrink-0"
             >
-              {isFullscreen ? <Minimize className="w-5 h-5" /> : <Maximize className="w-5 h-5" />}
+              {isFullscreen ? (
+                <Minimize className="w-4 h-4 sm:w-5 sm:h-5" />
+              ) : (
+                <Maximize className="w-4 h-4 sm:w-5 sm:h-5" />
+              )}
             </button>
           </div>
         </div>
