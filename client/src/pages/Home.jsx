@@ -88,66 +88,93 @@ export default function Home() {
       activeTab !== 'home'
   );
 
-  // Build map of saved progress percentages per movie ID
+  // Build map of saved progress percentages per movie ID (signed-in users only)
   const progressMap = useMemo(() => {
+    if (!isAuthenticated || !Array.isArray(watchProgress) || watchProgress.length === 0) {
+      return {};
+    }
     const map = {};
     for (const item of watchProgress) {
-      if (item.movieId && item.duration > 0) {
-        map[item.movieId] = Math.round((item.currentTime / item.duration) * 100);
-      } else if (item.movieId) {
-        map[item.movieId] = 35;
+      if (item.movieId && item.duration > 0 && item.currentTime > 0) {
+        map[item.movieId] = Math.min(
+          100,
+          Math.max(1, Math.round((item.currentTime / item.duration) * 100))
+        );
       }
     }
     return map;
-  }, [watchProgress]);
+  }, [isAuthenticated, watchProgress]);
 
-  // Curated Netflix/NetMirror-style rows computed from MongoDB movies
+  // Only show Continue Watching for authenticated users with actual saved MongoDB progress
   const continueWatchingMovies = useMemo(() => {
-    if (movies.length === 0) return [];
-    const byId = new Map(movies.map((m) => [m._id, m]));
-    const saved = watchProgress
-      .map((entry) => byId.get(entry.movieId))
-      .filter(Boolean);
-
-    if (saved.length > 0) {
-      const savedIds = new Set(saved.map((m) => m._id));
-      const extras = movies.filter((m) => !savedIds.has(m._id)).slice(0, 4);
-      return [...saved, ...extras].slice(0, 8);
+    if (!isAuthenticated || movies.length === 0 || !Array.isArray(watchProgress) || watchProgress.length === 0) {
+      return [];
     }
-    return movies.slice(0, 8);
-  }, [movies, watchProgress]);
+    const byId = new Map(movies.map((m) => [m._id, m]));
+    return watchProgress
+      .filter((entry) => entry?.movieId && (entry.currentTime || 0) > 0)
+      .map((entry) => byId.get(entry.movieId))
+      .filter(Boolean)
+      .slice(0, 8);
+  }, [isAuthenticated, movies, watchProgress]);
 
-  const excitingMovies = useMemo(() => {
+  // Curated and genre rows: only shown when catalog has enough titles so small catalogs don't duplicate
+  const curatedCatalogRows = useMemo(() => {
+    if (movies.length < 4) {
+      return {
+        exciting: [],
+        indian: [],
+        top10: [],
+        byGenre: {},
+      };
+    }
+
+    const getSignature = (list) => list.map((m) => m._id).join(',');
+    const seenSignatures = new Set([getSignature(movies)]);
+
     const excitingTags = new Set(['Action', 'Thriller', 'Sci-Fi', 'Adventure', 'Crime']);
-    const matched = movies.filter((m) =>
+    const excitingMatched = movies.filter((m) =>
       m.genres?.some((g) => excitingTags.has(g))
     );
-    return matched.length > 0 ? matched : movies;
-  }, [movies]);
+    let exciting = [];
+    if (excitingMatched.length >= 2 && !seenSignatures.has(getSignature(excitingMatched))) {
+      exciting = excitingMatched;
+      seenSignatures.add(getSignature(excitingMatched));
+    }
 
-  const indianAwardMovies = useMemo(() => {
     const indianTags = new Set(['Hindi', 'Tamil', 'Telugu']);
-    const matched = movies.filter(
+    const indianMatched = movies.filter(
       (m) =>
         m.languages?.some((l) => indianTags.has(l)) ||
         m.genres?.some((g) => ['Drama', 'Crime', 'Thriller'].includes(g))
     );
-    return matched.length > 0 ? matched : movies;
-  }, [movies]);
+    let indian = [];
+    if (indianMatched.length >= 2 && !seenSignatures.has(getSignature(indianMatched))) {
+      indian = indianMatched;
+      seenSignatures.add(getSignature(indianMatched));
+    }
 
-  const top10Movies = useMemo(() => {
-    return [...movies]
-      .sort((a, b) => (b.views || 0) - (a.views || 0) || (b.featured ? 1 : 0) - (a.featured ? 1 : 0))
-      .slice(0, 10);
-  }, [movies]);
+    const top10 =
+      movies.length >= 5
+        ? [...movies]
+            .sort(
+              (a, b) =>
+                (b.views || 0) - (a.views || 0) ||
+                (b.featured ? 1 : 0) - (a.featured ? 1 : 0)
+            )
+            .slice(0, 10)
+        : [];
 
-  const moviesByGenre = useMemo(() => {
-    const grouped = {};
+    const byGenre = {};
     for (const genre of genres) {
       const list = movies.filter((m) => m.genres?.includes(genre));
-      if (list.length > 0) grouped[genre] = list;
+      if (list.length >= 2 && !seenSignatures.has(getSignature(list))) {
+        seenSignatures.add(getSignature(list));
+        byGenre[genre] = list;
+      }
     }
-    return grouped;
+
+    return { exciting, indian, top10, byGenre };
   }, [movies, genres]);
 
   const myListMovies = useMemo(() => {
@@ -395,40 +422,48 @@ export default function Home() {
               onMoreInfo={(item) => setDetailMovie(item)}
             />
 
-            <MovieRow
-              title="Continue Watching for You"
-              movies={continueWatchingMovies}
-              variant="continue"
-              badgeText="Watch Now"
-              badgeTone="white"
-              progressMap={progressMap}
-              onMoreInfo={(item) => setDetailMovie(item)}
-            />
+            {isAuthenticated && continueWatchingMovies.length > 0 && (
+              <MovieRow
+                title="Continue Watching for You"
+                movies={continueWatchingMovies}
+                variant="continue"
+                badgeText="Watch Now"
+                badgeTone="white"
+                progressMap={progressMap}
+                onMoreInfo={(item) => setDetailMovie(item)}
+              />
+            )}
 
-            <MovieRow
-              title="Exciting Movies"
-              movies={excitingMovies}
-              badgeText="Recently added"
-              badgeTone="red"
-              onMoreInfo={(item) => setDetailMovie(item)}
-            />
+            {curatedCatalogRows.exciting.length > 0 && (
+              <MovieRow
+                title="Exciting Movies"
+                movies={curatedCatalogRows.exciting}
+                badgeText="Recently added"
+                badgeTone="red"
+                onMoreInfo={(item) => setDetailMovie(item)}
+              />
+            )}
 
-            <MovieRow
-              title="Award-winning Indian Movies"
-              movies={indianAwardMovies}
-              badgeText="Watch Now"
-              badgeTone="red"
-              onMoreInfo={(item) => setDetailMovie(item)}
-            />
+            {curatedCatalogRows.indian.length > 0 && (
+              <MovieRow
+                title="Award-winning Indian Movies"
+                movies={curatedCatalogRows.indian}
+                badgeText="Watch Now"
+                badgeTone="red"
+                onMoreInfo={(item) => setDetailMovie(item)}
+              />
+            )}
 
-            <MovieRow
-              title="Top 10 Movies Today"
-              movies={top10Movies}
-              variant="top10"
-              onMoreInfo={(item) => setDetailMovie(item)}
-            />
+            {curatedCatalogRows.top10.length > 0 && (
+              <MovieRow
+                title="Top 10 Movies Today"
+                movies={curatedCatalogRows.top10}
+                variant="top10"
+                onMoreInfo={(item) => setDetailMovie(item)}
+              />
+            )}
 
-            {Object.entries(moviesByGenre).map(([genre, genreMovies]) => (
+            {Object.entries(curatedCatalogRows.byGenre).map(([genre, genreMovies]) => (
               <MovieRow
                 key={genre}
                 title={`${genre} Movies`}

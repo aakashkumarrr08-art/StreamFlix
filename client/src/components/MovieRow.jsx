@@ -50,8 +50,8 @@ export default function MovieRow({
         >
           {movies.map((movie, index) => {
             const progress =
-              variant === 'continue'
-                ? progressMap[movie._id] ?? ((index * 23 + 32) % 75) + 15
+              variant === 'continue' && typeof progressMap[movie._id] === 'number'
+                ? progressMap[movie._id]
                 : null;
 
             return (

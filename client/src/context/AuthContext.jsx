@@ -46,6 +46,12 @@ export function AuthProvider({ children }) {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     setToken(null);
     setUser(null);
+    setAuthModal((prev) => ({
+      ...prev,
+      open: false,
+      reason: '',
+      onSuccess: null,
+    }));
   }, []);
 
   useEffect(() => {
@@ -97,26 +103,34 @@ export function AuthProvider({ children }) {
   };
 
   const logout = async () => {
+    // Immediately clear all user-specific client state (watchProgress, myList, likedMovies) and session token
+    clearSession();
     try {
       await api.post('/auth/logout');
     } catch {
-      // Clear local session regardless of network outcome
-    } finally {
-      clearSession();
+      // Session already cleared locally
     }
   };
 
   const toggleMyList = useCallback(async (movieId) => {
     if (!localStorage.getItem(TOKEN_STORAGE_KEY)) return null;
     const { data } = await api.post(`/movies/${movieId}/mylist`);
-    setUser((prev) => (prev ? { ...prev, myList: data.myList || [] } : prev));
+    setUser((prev) =>
+      prev && localStorage.getItem(TOKEN_STORAGE_KEY)
+        ? { ...prev, myList: data.myList || [] }
+        : null
+    );
     return data;
   }, []);
 
   const toggleLikeMovie = useCallback(async (movieId) => {
     if (!localStorage.getItem(TOKEN_STORAGE_KEY)) return null;
     const { data } = await api.post(`/movies/${movieId}/like`);
-    setUser((prev) => (prev ? { ...prev, likedMovies: data.likedMovies || [] } : prev));
+    setUser((prev) =>
+      prev && localStorage.getItem(TOKEN_STORAGE_KEY)
+        ? { ...prev, likedMovies: data.likedMovies || [] }
+        : null
+    );
     return data;
   }, []);
 
@@ -128,7 +142,9 @@ export function AuthProvider({ children }) {
         duration,
       });
       setUser((prev) =>
-        prev ? { ...prev, watchProgress: data.watchProgress || [] } : prev
+        prev && localStorage.getItem(TOKEN_STORAGE_KEY)
+          ? { ...prev, watchProgress: data.watchProgress || [] }
+          : null
       );
       return data;
     } catch {
@@ -136,17 +152,19 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const isAuthenticated = Boolean(user && token);
+
   return (
     <AuthContext.Provider
       value={{
         user,
         token,
         loading,
-        isAuthenticated: Boolean(user && token),
-        isAdmin: Boolean(user && user.role === 'admin'),
-        myList: user?.myList || [],
-        likedMovies: user?.likedMovies || [],
-        watchProgress: user?.watchProgress || [],
+        isAuthenticated,
+        isAdmin: Boolean(isAuthenticated && user.role === 'admin'),
+        myList: isAuthenticated ? user?.myList || [] : [],
+        likedMovies: isAuthenticated ? user?.likedMovies || [] : [],
+        watchProgress: isAuthenticated ? user?.watchProgress || [] : [],
         authModal,
         openAuthModal,
         closeAuthModal,
