@@ -48,9 +48,23 @@ export default function Navbar({
   const location = useLocation();
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
+    let rafId = null;
+    const updateScrolled = () => {
+      rafId = null;
+      const next = window.scrollY > 24;
+      setScrolled((prev) => (prev === next ? prev : next));
+    };
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(updateScrolled);
+      }
+    };
+    updateScrolled();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   useEffect(() => {
@@ -97,9 +111,9 @@ export default function Navbar({
 
   return (
     <header
-      className={`fixed top-0 inset-x-0 z-40 transition-all duration-300 ${
+      className={`fixed top-0 inset-x-0 z-40 transition-colors duration-200 ${
         scrolled
-          ? 'bg-[#141414] border-b border-white/10 shadow-2xl'
+          ? 'bg-[#141414] border-b border-white/10 shadow-md sm:shadow-2xl'
           : 'bg-gradient-to-b from-black/90 via-black/50 to-transparent'
       }`}
     >
@@ -213,7 +227,7 @@ export default function Navbar({
             </button>
 
             {openMenu === 'categories' && (
-              <div className="absolute right-0 mt-2.5 w-72 sm:w-80 bg-[#181818]/95 backdrop-blur-xl border border-white/15 rounded-xl p-4 shadow-2xl z-50 space-y-4">
+              <div className="absolute right-0 mt-2.5 w-72 sm:w-80 bg-[#181818] sm:bg-[#181818]/95 sm:backdrop-blur-xl border border-white/15 rounded-xl p-4 shadow-2xl z-50 space-y-4">
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
@@ -338,7 +352,7 @@ export default function Navbar({
             </button>
 
             {openMenu === 'notifications' && (
-              <div className="absolute right-0 mt-2.5 w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181818]/95 backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
+              <div className="absolute right-0 mt-2.5 w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[#181818] sm:bg-[#181818]/95 sm:backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
                 <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-neutral-300">
                     New Arrivals
@@ -403,7 +417,7 @@ export default function Navbar({
               </button>
 
               {openMenu === 'profile' && (
-                <div className="absolute right-0 mt-2.5 w-60 bg-[#181818]/95 backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
+                <div className="absolute right-0 mt-2.5 w-60 bg-[#181818] sm:bg-[#181818]/95 sm:backdrop-blur-xl border border-white/15 rounded-xl overflow-hidden shadow-2xl z-50">
                   <div className="px-4 py-3 border-b border-white/10 bg-white/[0.03]">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-sm font-bold text-white truncate">{user?.name}</p>
@@ -488,7 +502,7 @@ export default function Navbar({
 
       {/* Compact Mobile Pill Nav */}
       {location.pathname === '/' && (
-        <div className="md:hidden px-3 sm:px-8 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x">
+        <div className="md:hidden px-3 sm:px-8 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
           {NAV_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (

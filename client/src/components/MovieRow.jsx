@@ -44,7 +44,7 @@ export default function MovieRow({
 
         <div
           ref={rowRef}
-          className={`flex overflow-x-auto no-scrollbar touch-pan-x px-3 sm:px-8 py-1.5 sm:py-2 scroll-smooth ${
+          className={`flex overflow-x-auto no-scrollbar px-3 sm:px-8 py-1.5 sm:py-2 ${
             variant === 'top10' ? 'gap-4 sm:gap-8' : 'gap-2.5 sm:gap-3.5'
           }`}
         >

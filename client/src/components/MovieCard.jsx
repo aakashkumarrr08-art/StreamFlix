@@ -187,7 +187,7 @@ export default function MovieCard({
         {isTop10 && <Top10RankNumber rank={rank} />}
 
         <div
-          className={`relative overflow-hidden rounded-md bg-[#1c1c1c] border border-white/10 transition-transform duration-300 group-hover:brightness-110 shadow-lg ${
+          className={`relative overflow-hidden rounded-md bg-[#1c1c1c] border border-white/10 transition-colors duration-200 sm:shadow-lg ${
             isTop10
               ? 'w-24 sm:w-32 md:w-36 aspect-[2/3] -ml-3 sm:-ml-5 z-10'
               : 'w-full aspect-video'
@@ -197,7 +197,8 @@ export default function MovieCard({
             src={resolveMediaUrl(movie.posterPath)}
             alt={movie.title}
             loading="lazy"
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+            decoding="async"
+            className="w-full h-full object-cover sm:transition-transform sm:duration-500 sm:group-hover:scale-105"
           />
 
           {/* Subtle Bottom Readability Gradient */}
@@ -274,6 +275,7 @@ export default function MovieCard({
               <img
                 src={resolveMediaUrl(movie.posterPath)}
                 alt={movie.title}
+                decoding="async"
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#181818] via-black/25 to-transparent" />

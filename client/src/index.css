@@ -16,7 +16,7 @@
     background-color: #141414;
     color: #ffffff;
     font-family: var(--font-sans);
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   /* Custom dark scrollbar */

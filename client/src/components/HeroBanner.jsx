@@ -37,7 +37,7 @@ export default function HeroBanner({ movie, onMoreInfo }) {
               <button
                 type="button"
                 onClick={() => navigate('/signup')}
-                className="inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 backdrop-blur-md text-white font-semibold px-6 py-3 rounded-md transition cursor-pointer"
+                className="inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 sm:backdrop-blur-md text-white font-semibold px-6 py-3 rounded-md transition cursor-pointer"
               >
                 <Film className="w-4 h-4" />
                 Create Account
@@ -63,7 +63,8 @@ export default function HeroBanner({ movie, onMoreInfo }) {
         <img
           src={resolveMediaUrl(movie.posterPath)}
           alt={movie.title}
-          className="w-full h-full object-cover object-top sm:object-center scale-[1.02] filter brightness-[0.82]"
+          decoding="async"
+          className="w-full h-full object-cover object-top sm:object-center opacity-85"
         />
         {/* Smooth Netflix-style multi-stop fade into #141414 */}
         <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-[#141414]/65 to-transparent" />
@@ -114,7 +115,7 @@ export default function HeroBanner({ movie, onMoreInfo }) {
             <button
               type="button"
               onClick={() => onMoreInfo?.(movie)}
-              className="inline-flex items-center gap-2 bg-neutral-500/45 hover:bg-neutral-500/65 backdrop-blur-md text-white font-semibold px-6 py-2.5 sm:py-3 rounded-md transition cursor-pointer"
+              className="inline-flex items-center gap-2 bg-neutral-700/70 sm:bg-neutral-500/45 hover:bg-neutral-500/65 sm:backdrop-blur-md text-white font-semibold px-6 py-2.5 sm:py-3 rounded-md transition cursor-pointer"
             >
               <Info className="w-5 h-5" />
               <span>More Info</span>

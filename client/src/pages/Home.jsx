@@ -200,7 +200,7 @@ export default function Home() {
               activeTab === 'mylist' ? 'pt-32 md:pt-28 pb-4' : 'mt-2 sm:-mt-8 mb-6'
             }`}
           >
-            <div className="bg-[#1b1b1b]/95 backdrop-blur-md border border-white/10 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xl">
+            <div className="bg-[#1b1b1b] sm:bg-[#1b1b1b]/95 sm:backdrop-blur-md border border-white/10 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-md sm:shadow-xl">
               <div className="flex flex-wrap items-center gap-2.5">
                 <SlidersHorizontal className="w-4 h-4 text-[#E50914]" />
                 <span className="text-sm font-bold text-white">
