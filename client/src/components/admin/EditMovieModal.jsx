@@ -1,5 +1,17 @@
 import { useState } from 'react';
-import { X, Save, AlertCircle, Star, Film, ImagePlus, Loader2, AlertTriangle } from 'lucide-react';
+import {
+  X,
+  Save,
+  AlertCircle,
+  Star,
+  Film,
+  ImagePlus,
+  Loader2,
+  AlertTriangle,
+  Tv,
+  UploadCloud,
+  CheckCircle2,
+} from 'lucide-react';
 import api, { resolveMediaUrl } from '../../api/client';
 import { uploadFileToR2 } from '../../utils/r2Upload';
 import {
@@ -49,12 +61,17 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
   const [genresText, setGenresText] = useState((movie.genres || []).join(', '));
   const [releaseYear, setReleaseYear] = useState(movie.releaseYear || new Date().getFullYear());
   const [duration, setDuration] = useState(movie.duration || '');
-  const [categoryType, setCategoryType] = useState(movie.categoryType || 'movie');
+  const [categoryType, setCategoryType] = useState(movie.type || movie.categoryType || 'movie');
   const [maturityRating, setMaturityRating] = useState(movie.maturityRating || 'U/A 16+');
   const [languagesText, setLanguagesText] = useState(
     (movie.languages || ['Hindi', 'English', 'Tamil', 'Telugu']).join(', ')
   );
   const [featured, setFeatured] = useState(Boolean(movie.featured));
+
+  const [seasonsState, setSeasonsState] = useState(() =>
+    Array.isArray(movie.seasons) ? movie.seasons : []
+  );
+  const [episodeUploads, setEpisodeUploads] = useState({});
 
   const [posterUpload, setPosterUpload] = useState({ ...EMPTY_SLOT });
   const [videoUploads, setVideoUploads] = useState({
@@ -66,6 +83,9 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const isSeriesDoc =
+    categoryType === 'series' || (movie.type || movie.categoryType) === 'series';
 
   const toggleRemoveQuality = (q) => {
     setRemoveQualities((prev) =>
@@ -217,9 +237,163 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     }
   };
 
+  const handleEpisodeVideoReplace = async (
+    seasonNumber,
+    episodeNumber,
+    file,
+    { skipWasm = false, allowIncompatibleVideo = false } = {}
+  ) => {
+    const epKey = `${seasonNumber}-${episodeNumber}`;
+    if (!file) {
+      setEpisodeUploads((prev) => ({
+        ...prev,
+        [epKey]: { ...EMPTY_SLOT },
+      }));
+      return;
+    }
+
+    setError('');
+    if (!skipWasm && isFileTooLargeForWasm(file)) {
+      setEpisodeUploads((prev) => ({
+        ...prev,
+        [epKey]: { ...EMPTY_SLOT, file, status: 'size_warning' },
+      }));
+      return;
+    }
+
+    let fileToUpload = file;
+    let converted = false;
+
+    if (!skipWasm) {
+      setEpisodeUploads((prev) => ({
+        ...prev,
+        [epKey]: { ...EMPTY_SLOT, file, status: 'optimizing', stage: 'loading', percent: 0 },
+      }));
+
+      try {
+        const res = await prepareVideoForBrowserUpload(file, {
+          allowIncompatibleVideo,
+          onStatus: ({ stage, percent }) => {
+            setEpisodeUploads((prev) => ({
+              ...prev,
+              [epKey]: {
+                ...prev[epKey],
+                status: 'optimizing',
+                stage,
+                percent: percent ?? prev[epKey]?.percent ?? 0,
+              },
+            }));
+          },
+        });
+        fileToUpload = res.file;
+        converted = res.converted;
+      } catch (err) {
+        if (err?.code === 'INCOMPATIBLE_VIDEO_CODEC') {
+          setEpisodeUploads((prev) => ({
+            ...prev,
+            [epKey]: {
+              ...EMPTY_SLOT,
+              file,
+              status: 'codec_warning',
+              fromWasmError: false,
+              error: err.message,
+            },
+          }));
+          return;
+        }
+        setEpisodeUploads((prev) => ({
+          ...prev,
+          [epKey]: {
+            ...EMPTY_SLOT,
+            file,
+            status: 'error',
+            fromWasmError: true,
+            error: err.message || 'In-browser audio optimization failed.',
+          },
+        }));
+        return;
+      }
+    }
+
+    setEpisodeUploads((prev) => ({
+      ...prev,
+      [epKey]: {
+        ...EMPTY_SLOT,
+        file: fileToUpload,
+        status: 'uploading',
+        stage: 'uploading',
+        percent: 0,
+        converted,
+      },
+    }));
+
+    try {
+      const { publicUrl } = await uploadFileToR2(fileToUpload, {
+        folder: 'videos',
+        onProgress: ({ percent }) =>
+          setEpisodeUploads((prev) => ({
+            ...prev,
+            [epKey]: { ...prev[epKey], percent },
+          })),
+      });
+
+      setEpisodeUploads((prev) => ({
+        ...prev,
+        [epKey]: {
+          ...prev[epKey],
+          status: 'saving',
+          percent: 100,
+          publicUrl,
+          error: '',
+        },
+      }));
+
+      const { data } = await api.patch(
+        `/admin/series/${movie._id}/seasons/${seasonNumber}/episodes/${episodeNumber}`,
+        { videoUrl: publicUrl }
+      );
+
+      if (Array.isArray(data?.series?.seasons)) {
+        setSeasonsState(data.series.seasons);
+      }
+
+      setEpisodeUploads((prev) => ({
+        ...prev,
+        [epKey]: {
+          ...prev[epKey],
+          status: 'done',
+          percent: 100,
+          publicUrl,
+          error: '',
+        },
+      }));
+
+      onSaved?.(data.movie || data.series);
+    } catch (err) {
+      setEpisodeUploads((prev) => ({
+        ...prev,
+        [epKey]: {
+          ...EMPTY_SLOT,
+          file,
+          status: 'error',
+          percent: 0,
+          publicUrl: '',
+          fromWasmError: false,
+          error:
+            err.response?.data?.message ||
+            err.message ||
+            `S${seasonNumber} E${episodeNumber} video replacement failed.`,
+        },
+      }));
+    }
+  };
+
   const isUploading =
     posterUpload.status === 'uploading' ||
-    Object.values(videoUploads).some((v) => ['optimizing', 'uploading'].includes(v.status));
+    Object.values(videoUploads).some((v) => ['optimizing', 'uploading'].includes(v.status)) ||
+    Object.values(episodeUploads).some((v) =>
+      ['optimizing', 'uploading', 'saving'].includes(v?.status)
+    );
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -250,24 +424,24 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
       maturityRating: maturityRating.trim() || 'U/A 16+',
       languages: languagesText,
       featured,
-      removeQualities,
     };
 
     if (posterUpload.publicUrl) {
       payload.posterUrl = posterUpload.publicUrl;
     }
 
-    const videoQualities = {};
-    for (const q of ['480p', '720p', '1080p']) {
-      if (videoUploads[q].publicUrl) {
-        videoQualities[q] = videoUploads[q].publicUrl;
+    if (!isSeriesDoc) {
+      payload.removeQualities = removeQualities;
+      const videoQualities = {};
+      for (const q of ['480p', '720p', '1080p']) {
+        if (videoUploads[q].publicUrl) {
+          videoQualities[q] = videoUploads[q].publicUrl;
+        }
+      }
+      if (Object.keys(videoQualities).length > 0) {
+        payload.videoQualities = videoQualities;
       }
     }
-    if (Object.keys(videoQualities).length > 0) {
-      payload.videoQualities = videoQualities;
-    }
-
-    const isSeriesDoc = (movie.type || movie.categoryType) === 'series';
 
     setSaving(true);
     try {
@@ -292,7 +466,9 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-4 mb-5">
-          <h3 className="text-xl font-bold text-white">Edit Movie Details</h3>
+          <h3 className="text-xl font-bold text-white">
+            {isSeriesDoc ? 'Edit TV Series Details' : 'Edit Movie Details'}
+          </h3>
           <button
             type="button"
             onClick={onClose}
@@ -521,12 +697,284 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
             </div>
           </div>
 
-          {/* Optional Quality Additions/Replacements via R2 */}
-          <div className="border-t border-white/10 pt-4 space-y-2">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-300">
-              Manage Video Resolutions (Direct to R2)
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {/* Movie-Only Resolution Manager OR TV Series Manage Episodes Section */}
+          {isSeriesDoc ? (
+            <div className="border-t border-white/10 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold uppercase tracking-wider text-neutral-300 flex items-center gap-1.5">
+                  <Tv className="w-4 h-4 text-[#E50914]" />
+                  Manage Episodes (Direct to R2)
+                </label>
+                <span className="text-[11px] text-neutral-400">
+                  Replaces only the selected episode&apos;s video URL
+                </span>
+              </div>
+
+              {seasonsState.length === 0 ? (
+                <p className="text-xs text-neutral-400 bg-[#121212] border border-white/10 rounded-lg p-3">
+                  No seasons found on this TV Series yet.
+                </p>
+              ) : (
+                <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+                  {seasonsState.map((season) => (
+                    <div
+                      key={season.seasonNumber}
+                      className="bg-[#121212] border border-white/10 rounded-lg p-3 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                        <span className="text-xs font-bold text-white">
+                          {season.title || `Season ${season.seasonNumber}`}
+                        </span>
+                        <span className="text-[11px] text-neutral-400">
+                          {(season.episodes || []).length} Episode
+                          {(season.episodes || []).length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2">
+                        {(season.episodes || []).map((ep) => {
+                          const epKey = `${season.seasonNumber}-${ep.episodeNumber}`;
+                          const epSlot = episodeUploads[epKey] || EMPTY_SLOT;
+                          const hasVideo = Boolean(
+                            ep.videoQualities?.['1080p'] || ep.videoUrl
+                          );
+
+                          return (
+                            <div
+                              key={epKey}
+                              className="bg-[#181818] border border-white/10 rounded-lg p-2.5 space-y-2 text-xs"
+                            >
+                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                <div className="min-w-0 flex items-center gap-2">
+                                  <span className="shrink-0 text-[10px] font-extrabold uppercase bg-[#E50914] text-white px-2 py-0.5 rounded">
+                                    S{season.seasonNumber} E{ep.episodeNumber}
+                                  </span>
+                                  <span className="font-semibold text-white truncate">
+                                    {ep.title}
+                                  </span>
+                                  {ep.duration && (
+                                    <span className="shrink-0 text-[11px] text-neutral-400">
+                                      • {ep.duration}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                      hasVideo
+                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                        : 'bg-white/10 text-neutral-400'
+                                    }`}
+                                  >
+                                    {hasVideo ? '1080p Ready' : 'No Video'}
+                                  </span>
+
+                                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 hover:bg-[#E50914] text-white text-[11px] font-semibold transition cursor-pointer">
+                                    <UploadCloud className="w-3.5 h-3.5" />
+                                    <span>Replace Video</span>
+                                    <input
+                                      type="file"
+                                      accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv"
+                                      onChange={(e) => {
+                                        const chosen = e.target.files?.[0] || null;
+                                        e.target.value = '';
+                                        if (chosen) {
+                                          handleEpisodeVideoReplace(
+                                            season.seasonNumber,
+                                            ep.episodeNumber,
+                                            chosen
+                                          );
+                                        }
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+
+                              {(epSlot.status === 'optimizing' ||
+                                epSlot.status === 'uploading' ||
+                                epSlot.status === 'saving') && (
+                                <div className="space-y-1">
+                                  <div
+                                    className={`flex items-center justify-between text-[11px] ${
+                                      epSlot.status === 'optimizing'
+                                        ? 'text-amber-300'
+                                        : epSlot.status === 'saving'
+                                        ? 'text-emerald-300'
+                                        : 'text-[#E50914]'
+                                    }`}
+                                  >
+                                    <span className="inline-flex items-center gap-1">
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      {epSlot.status === 'optimizing'
+                                        ? epSlot.stage === 'loading'
+                                          ? 'Loading FFmpeg...'
+                                          : epSlot.stage === 'probing'
+                                          ? 'Checking video & audio...'
+                                          : 'Optimizing audio...'
+                                        : epSlot.status === 'saving'
+                                        ? 'Saving episode to MongoDB...'
+                                        : 'Uploading to Cloudflare R2...'}
+                                    </span>
+                                    <span>{epSlot.percent}%</span>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                                    <div
+                                      className={`h-full transition-all ${
+                                        epSlot.status === 'optimizing'
+                                          ? 'bg-amber-400'
+                                          : epSlot.status === 'saving'
+                                          ? 'bg-emerald-400'
+                                          : 'bg-[#E50914]'
+                                      }`}
+                                      style={{
+                                        width: `${
+                                          epSlot.status === 'optimizing' &&
+                                          epSlot.stage !== 'converting'
+                                            ? 15
+                                            : epSlot.percent
+                                        }%`,
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {epSlot.status === 'codec_warning' && (
+                                <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[11px] text-amber-100">
+                                  <p>{epSlot.error}</p>
+                                  <div className="flex gap-2 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleEpisodeVideoReplace(
+                                          season.seasonNumber,
+                                          ep.episodeNumber,
+                                          null
+                                        )
+                                      }
+                                      className="bg-white/15 hover:bg-white/25 text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
+                                    >
+                                      Cancel &amp; Fix Locally
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleEpisodeVideoReplace(
+                                          season.seasonNumber,
+                                          ep.episodeNumber,
+                                          epSlot.file,
+                                          { allowIncompatibleVideo: true }
+                                        )
+                                      }
+                                      className="bg-[#E50914] text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
+                                    >
+                                      Upload Anyway
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {epSlot.status === 'size_warning' && (
+                                <div className="bg-amber-500/15 border border-amber-500/40 rounded p-2 space-y-1.5 text-[11px] text-amber-100">
+                                  <p className="inline-flex items-center gap-1 font-semibold">
+                                    <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                    File exceeds ~1.5 GB. Skip browser FFmpeg check?
+                                  </p>
+                                  <div className="flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleEpisodeVideoReplace(
+                                          season.seasonNumber,
+                                          ep.episodeNumber,
+                                          epSlot.file,
+                                          { skipWasm: true }
+                                        )
+                                      }
+                                      className="bg-[#E50914] text-white px-2.5 py-1 rounded font-semibold cursor-pointer"
+                                    >
+                                      Upload As-Is
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleEpisodeVideoReplace(
+                                          season.seasonNumber,
+                                          ep.episodeNumber,
+                                          null
+                                        )
+                                      }
+                                      className="bg-white/15 text-white px-2.5 py-1 rounded cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {epSlot.status === 'done' && (
+                                <p className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  {epSlot.converted
+                                    ? 'AAC Fixed, Uploaded to R2 & Saved ✓'
+                                    : 'Episode Video Replaced & Saved ✓'}
+                                </p>
+                              )}
+
+                              {epSlot.status === 'error' && (
+                                <div className="text-[11px] text-red-300 space-y-1 break-words">
+                                  <p>{epSlot.error}</p>
+                                  <div className="flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleEpisodeVideoReplace(
+                                          season.seasonNumber,
+                                          ep.episodeNumber,
+                                          epSlot.file
+                                        )
+                                      }
+                                      className="underline text-white font-semibold cursor-pointer"
+                                    >
+                                      Retry
+                                    </button>
+                                    {epSlot.fromWasmError && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleEpisodeVideoReplace(
+                                            season.seasonNumber,
+                                            ep.episodeNumber,
+                                            epSlot.file,
+                                            { skipWasm: true }
+                                          )
+                                        }
+                                        className="underline text-amber-300 font-semibold cursor-pointer"
+                                      >
+                                        Upload As-Is
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="border-t border-white/10 pt-4 space-y-2">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-neutral-300">
+                Manage Video Resolutions (Direct to R2)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {['480p', '720p', '1080p'].map((q) => {
                 const exists = Boolean(movie.videoQualities?.[q]);
                 const markedRemove = removeQualities.includes(q);
@@ -684,6 +1132,7 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
               })}
             </div>
           </div>
+          )}
 
           <div className="flex justify-end gap-3 pt-3 border-t border-white/10">
             <button

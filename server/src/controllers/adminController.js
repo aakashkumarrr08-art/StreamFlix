@@ -877,3 +877,77 @@ export async function upsertSeriesSeason(req, res) {
     return res.status(500).json({ message: 'Failed to save season/episodes.' });
   }
 }
+
+export async function replaceSeriesEpisodeVideo(req, res) {
+  try {
+    const { id, seasonNumber, episodeNumber } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid series ID.' });
+    }
+
+    const sNum = Number(seasonNumber);
+    const eNum = Number(episodeNumber);
+    if (!Number.isInteger(sNum) || sNum < 1 || !Number.isInteger(eNum) || eNum < 1) {
+      return res.status(400).json({ message: 'Valid seasonNumber and episodeNumber are required.' });
+    }
+
+    const rawUrl =
+      req.body?.videoUrl ||
+      req.body?.videoQualities?.['1080p'] ||
+      req.body?.videoQualities?.['720p'] ||
+      req.body?.videoQualities?.['480p'];
+    const nextUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : null;
+
+    if (!nextUrl) {
+      return res.status(400).json({ message: 'A new episode videoUrl is required.' });
+    }
+
+    const series = await Movie.findById(id);
+    if (!series) {
+      return res.status(404).json({ message: 'TV Series not found.' });
+    }
+
+    const targetSeason = (series.seasons || []).find(
+      (s) => Number(s.seasonNumber) === sNum
+    );
+    const targetEpisode = (targetSeason?.episodes || []).find(
+      (ep) => Number(ep.episodeNumber) === eNum
+    );
+
+    if (!targetEpisode) {
+      return res.status(404).json({
+        message: `Season ${sNum} Episode ${eNum} not found in "${series.title}".`,
+      });
+    }
+
+    const oldUrls = [
+      targetEpisode.videoUrl,
+      targetEpisode.videoQualities?.['1080p'],
+      targetEpisode.videoQualities?.['720p'],
+      targetEpisode.videoQualities?.['480p'],
+    ].filter((u) => u && u !== nextUrl);
+
+    targetEpisode.videoUrl = nextUrl;
+    targetEpisode.videoQualities = {
+      '1080p': nextUrl,
+      '720p': null,
+      '480p': null,
+    };
+
+    series.markModified('seasons');
+    await series.save();
+
+    if (oldUrls.length > 0) {
+      await Promise.all([...new Set(oldUrls)].map((u) => deleteFileSafe(u)));
+    }
+
+    return res.status(200).json({
+      message: `Replaced S${sNum} E${eNum} video for "${series.title}".`,
+      movie: serializeAdminMovie(series),
+      series: serializeAdminMovie(series),
+    });
+  } catch (err) {
+    console.error('Replace episode video error:', err);
+    return res.status(500).json({ message: 'Failed to replace episode video.' });
+  }
+}
