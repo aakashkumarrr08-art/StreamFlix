@@ -7,7 +7,6 @@ import Navbar from '../components/Navbar';
 import CustomVideoPlayer from '../components/CustomVideoPlayer';
 import MovieCard from '../components/MovieCard';
 import MovieDetailModal from '../components/MovieDetailModal';
-import Footer from '../components/Footer';
 
 export default function Watch() {
   const { id } = useParams();
@@ -90,10 +89,10 @@ export default function Watch() {
   }, [id, movie?._id, movie?.transcoding, movie?.videoQualities]);
 
   return (
-    <div className="min-h-screen bg-[#141414] text-white flex flex-col">
+    <div className="min-h-screen bg-[#141414] text-white">
       <Navbar />
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-8 pt-20 pb-16 space-y-8">
+      <main className="max-w-7xl mx-auto px-4 sm:px-8 pt-20 pb-16 space-y-8">
         {loading ? (
           <div className="aspect-video w-full rounded-xl bg-white/5 animate-pulse flex items-center justify-center">
             <div className="w-12 h-12 rounded-full border-4 border-white/15 border-t-[#E50914] animate-spin" />
@@ -291,8 +290,6 @@ export default function Watch() {
           </>
         )}
       </main>
-
-      <Footer />
 
       {detailMovie && (
         <MovieDetailModal
