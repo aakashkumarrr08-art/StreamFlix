@@ -3,7 +3,6 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Calendar,
   Clock,
-  Eye,
   Keyboard,
   AlertCircle,
   Plus,
@@ -392,10 +391,6 @@ export default function Watch() {
                   <span className="inline-flex items-center gap-1.5">
                     <Clock className="w-4 h-4 text-[#E50914]" />
                     {movie.duration}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Eye className="w-4 h-4 text-[#E50914]" />
-                    {movie.views || 0} views
                   </span>
                   <div className="flex items-center gap-1.5">
                     {movie.availableQualities?.map((q) => (
