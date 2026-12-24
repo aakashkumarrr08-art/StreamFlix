@@ -8,7 +8,7 @@ import {
   createSeries,
   updateSeries,
   upsertSeriesSeason,
-  replaceSeriesEpisodeVideo,
+  updateSeriesEpisode,
 } from '../controllers/adminController.js';
 import { protect, requireAdmin } from '../middleware/auth.js';
 import { uploadMovieFiles } from '../middleware/upload.js';
@@ -30,7 +30,7 @@ router.put('/series/:id', updateSeries);
 router.post('/series/:id/seasons', upsertSeriesSeason);
 router.patch(
   '/series/:id/seasons/:seasonNumber/episodes/:episodeNumber',
-  replaceSeriesEpisodeVideo
+  updateSeriesEpisode
 );
 
 export default router;

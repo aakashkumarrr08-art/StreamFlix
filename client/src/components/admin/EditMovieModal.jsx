@@ -71,6 +71,17 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
   const [seasonsState, setSeasonsState] = useState(() =>
     Array.isArray(movie.seasons) ? movie.seasons : []
   );
+  const [episodeTitles, setEpisodeTitles] = useState(() => {
+    const initial = {};
+    (Array.isArray(movie.seasons) ? movie.seasons : []).forEach((s) => {
+      (s.episodes || []).forEach((ep) => {
+        initial[`${s.seasonNumber}-${ep.episodeNumber}`] = ep.title || '';
+      });
+    });
+    return initial;
+  });
+  const [episodeTitleStatus, setEpisodeTitleStatus] = useState({});
+  const [episodeThumbUploads, setEpisodeThumbUploads] = useState({});
   const [episodeUploads, setEpisodeUploads] = useState({});
 
   const [posterUpload, setPosterUpload] = useState({ ...EMPTY_SLOT });
@@ -388,12 +399,140 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
     }
   };
 
+  const handleEpisodeTitleSave = async (seasonNumber, episodeNumber, currentTitle) => {
+    const epKey = `${seasonNumber}-${episodeNumber}`;
+    const trimmed = (episodeTitles[epKey] ?? currentTitle ?? '').trim();
+
+    if (!trimmed) {
+      setEpisodeTitleStatus((prev) => ({
+        ...prev,
+        [epKey]: { status: 'error', error: 'Episode title cannot be empty.' },
+      }));
+      return;
+    }
+
+    setError('');
+    setEpisodeTitleStatus((prev) => ({
+      ...prev,
+      [epKey]: { status: 'saving', error: '' },
+    }));
+
+    try {
+      const { data } = await api.patch(
+        `/admin/series/${movie._id}/seasons/${seasonNumber}/episodes/${episodeNumber}`,
+        { title: trimmed }
+      );
+
+      if (Array.isArray(data?.series?.seasons)) {
+        setSeasonsState(data.series.seasons);
+      }
+
+      setEpisodeTitles((prev) => ({ ...prev, [epKey]: trimmed }));
+      setEpisodeTitleStatus((prev) => ({
+        ...prev,
+        [epKey]: { status: 'done', error: '' },
+      }));
+      onSaved?.(data.movie || data.series);
+    } catch (err) {
+      setEpisodeTitleStatus((prev) => ({
+        ...prev,
+        [epKey]: {
+          status: 'error',
+          error:
+            err.response?.data?.message ||
+            err.message ||
+            `Failed to update S${seasonNumber} E${episodeNumber} title.`,
+        },
+      }));
+    }
+  };
+
+  const handleEpisodeThumbnailUpload = async (seasonNumber, episodeNumber, file) => {
+    const epKey = `${seasonNumber}-${episodeNumber}`;
+    if (!file) {
+      setEpisodeThumbUploads((prev) => ({ ...prev, [epKey]: { ...EMPTY_SLOT } }));
+      return;
+    }
+
+    setError('');
+    setEpisodeThumbUploads((prev) => ({
+      ...prev,
+      [epKey]: {
+        ...EMPTY_SLOT,
+        file,
+        status: 'uploading',
+        percent: 0,
+      },
+    }));
+
+    try {
+      const { publicUrl } = await uploadFileToR2(file, {
+        folder: 'posters',
+        onProgress: ({ percent }) =>
+          setEpisodeThumbUploads((prev) => ({
+            ...prev,
+            [epKey]: { ...prev[epKey], percent },
+          })),
+      });
+
+      setEpisodeThumbUploads((prev) => ({
+        ...prev,
+        [epKey]: {
+          ...prev[epKey],
+          status: 'saving',
+          percent: 100,
+          publicUrl,
+          error: '',
+        },
+      }));
+
+      const { data } = await api.patch(
+        `/admin/series/${movie._id}/seasons/${seasonNumber}/episodes/${episodeNumber}`,
+        { thumbnailUrl: publicUrl }
+      );
+
+      if (Array.isArray(data?.series?.seasons)) {
+        setSeasonsState(data.series.seasons);
+      }
+
+      setEpisodeThumbUploads((prev) => ({
+        ...prev,
+        [epKey]: {
+          ...prev[epKey],
+          status: 'done',
+          percent: 100,
+          publicUrl,
+          error: '',
+        },
+      }));
+      onSaved?.(data.movie || data.series);
+    } catch (err) {
+      setEpisodeThumbUploads((prev) => ({
+        ...prev,
+        [epKey]: {
+          ...EMPTY_SLOT,
+          file,
+          status: 'error',
+          percent: 0,
+          error:
+            err.response?.data?.message ||
+            err.message ||
+            `S${seasonNumber} E${episodeNumber} thumbnail upload failed.`,
+        },
+      }));
+    }
+  };
+
   const isUploading =
     posterUpload.status === 'uploading' ||
     Object.values(videoUploads).some((v) => ['optimizing', 'uploading'].includes(v.status)) ||
     Object.values(episodeUploads).some((v) =>
       ['optimizing', 'uploading', 'saving'].includes(v?.status)
-    );
+    ) ||
+    Object.values(episodeThumbUploads).some((v) =>
+      ['uploading', 'saving'].includes(v?.status)
+    ) ||
+    Object.values(episodeTitleStatus).some((v) => v?.status === 'saving');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -735,6 +874,15 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                         {(season.episodes || []).map((ep) => {
                           const epKey = `${season.seasonNumber}-${ep.episodeNumber}`;
                           const epSlot = episodeUploads[epKey] || EMPTY_SLOT;
+                          const epThumbSlot = episodeThumbUploads[epKey] || EMPTY_SLOT;
+                          const epTitleSlot = episodeTitleStatus[epKey] || { status: 'idle', error: '' };
+                          const titleDraft = episodeTitles[epKey] ?? ep.title ?? '';
+                          const isTitleDirty =
+                            titleDraft.trim().length > 0 &&
+                            titleDraft.trim() !== (ep.title || '').trim();
+                          const previewThumbSrc = resolveMediaUrl(
+                            ep.thumbnailUrl || movie.backdropUrl || movie.posterPath
+                          );
                           const hasVideo = Boolean(
                             ep.videoQualities?.['1080p'] || ep.videoUrl
                           );
@@ -742,24 +890,18 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                           return (
                             <div
                               key={epKey}
-                              className="bg-[#181818] border border-white/10 rounded-lg p-2.5 space-y-2 text-xs"
+                              className="bg-[#181818] border border-white/10 rounded-lg p-3 space-y-2.5 text-xs"
                             >
-                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                                <div className="min-w-0 flex items-center gap-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0 flex items-center gap-2 flex-wrap">
                                   <span className="shrink-0 text-[10px] font-extrabold uppercase bg-[#E50914] text-white px-2 py-0.5 rounded">
                                     S{season.seasonNumber} E{ep.episodeNumber}
-                                  </span>
-                                  <span className="font-semibold text-white truncate">
-                                    {ep.title}
                                   </span>
                                   {ep.duration && (
                                     <span className="shrink-0 text-[11px] text-neutral-400">
                                       • {ep.duration}
                                     </span>
                                   )}
-                                </div>
-
-                                <div className="flex items-center gap-2 shrink-0">
                                   <span
                                     className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                       hasVideo
@@ -769,6 +911,29 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                                   >
                                     {hasVideo ? '1080p Ready' : 'No Video'}
                                   </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold transition cursor-pointer">
+                                    <ImagePlus className="w-3.5 h-3.5" />
+                                    <span>Change Thumbnail</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      onChange={(e) => {
+                                        const chosen = e.target.files?.[0] || null;
+                                        e.target.value = '';
+                                        if (chosen) {
+                                          handleEpisodeThumbnailUpload(
+                                            season.seasonNumber,
+                                            ep.episodeNumber,
+                                            chosen
+                                          );
+                                        }
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
 
                                   <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 hover:bg-[#E50914] text-white text-[11px] font-semibold transition cursor-pointer">
                                     <UploadCloud className="w-3.5 h-3.5" />
@@ -792,6 +957,135 @@ export default function EditMovieModal({ movie, onClose, onSaved }) {
                                   </label>
                                 </div>
                               </div>
+
+                              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                                <div className="w-24 aspect-video rounded-md overflow-hidden bg-black border border-white/10 shrink-0 flex items-center justify-center">
+                                  {previewThumbSrc ? (
+                                    <img
+                                      src={previewThumbSrc}
+                                      alt={`S${season.seasonNumber} E${ep.episodeNumber} thumbnail`}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <ImagePlus className="w-4 h-4 text-neutral-600" />
+                                  )}
+                                </div>
+
+                                <div className="flex-1 min-w-0 space-y-1">
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="text"
+                                      value={titleDraft}
+                                      onChange={(e) => {
+                                        const nextVal = e.target.value;
+                                        setEpisodeTitles((prev) => ({
+                                          ...prev,
+                                          [epKey]: nextVal,
+                                        }));
+                                        if (epTitleSlot.status !== 'idle') {
+                                          setEpisodeTitleStatus((prev) => ({
+                                            ...prev,
+                                            [epKey]: { status: 'idle', error: '' },
+                                          }));
+                                        }
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          if (isTitleDirty && epTitleSlot.status !== 'saving') {
+                                            handleEpisodeTitleSave(
+                                              season.seasonNumber,
+                                              ep.episodeNumber,
+                                              ep.title
+                                            );
+                                          }
+                                        }
+                                      }}
+                                      placeholder={`Episode ${ep.episodeNumber} title`}
+                                      aria-label={`Season ${season.seasonNumber} Episode ${ep.episodeNumber} title`}
+                                      className="flex-1 min-w-0 bg-[#121212] border border-white/15 focus:border-[#E50914] rounded-md px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={!isTitleDirty || epTitleSlot.status === 'saving'}
+                                      onClick={() =>
+                                        handleEpisodeTitleSave(
+                                          season.seasonNumber,
+                                          ep.episodeNumber,
+                                          ep.title
+                                        )
+                                      }
+                                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/15 hover:bg-[#E50914] disabled:opacity-40 disabled:hover:bg-white/15 text-white text-[11px] font-semibold transition cursor-pointer disabled:cursor-not-allowed"
+                                    >
+                                      {epTitleSlot.status === 'saving' ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <Save className="w-3 h-3" />
+                                      )}
+                                      <span>Save</span>
+                                    </button>
+                                  </div>
+
+                                  {epTitleSlot.status === 'done' && (
+                                    <p className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Episode title saved ✓
+                                    </p>
+                                  )}
+                                  {epTitleSlot.status === 'error' && (
+                                    <p className="text-[11px] text-red-300">{epTitleSlot.error}</p>
+                                  )}
+                                </div>
+                              </div>
+
+                              {(epThumbSlot.status === 'uploading' ||
+                                epThumbSlot.status === 'saving') && (
+                                <div className="space-y-1">
+                                  <div className="flex items-center justify-between text-[11px] text-sky-300">
+                                    <span className="inline-flex items-center gap-1">
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                      {epThumbSlot.status === 'saving'
+                                        ? 'Saving thumbnail to MongoDB...'
+                                        : 'Uploading thumbnail to Cloudflare R2...'}
+                                    </span>
+                                    <span>{epThumbSlot.percent}%</span>
+                                  </div>
+                                  <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                                    <div
+                                      className="h-full bg-sky-400 transition-all"
+                                      style={{ width: `${epThumbSlot.percent}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {epThumbSlot.status === 'done' && (
+                                <p className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Episode Thumbnail Updated &amp; Saved ✓
+                                </p>
+                              )}
+
+                              {epThumbSlot.status === 'error' && (
+                                <div className="text-[11px] text-red-300 space-y-1 break-words">
+                                  <p>{epThumbSlot.error}</p>
+                                  {epThumbSlot.file && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleEpisodeThumbnailUpload(
+                                          season.seasonNumber,
+                                          ep.episodeNumber,
+                                          epThumbSlot.file
+                                        )
+                                      }
+                                      className="underline text-white font-semibold cursor-pointer"
+                                    >
+                                      Retry Thumbnail
+                                    </button>
+                                  )}
+                                </div>
+                              )}
 
                               {(epSlot.status === 'optimizing' ||
                                 epSlot.status === 'uploading' ||

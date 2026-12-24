@@ -878,7 +878,7 @@ export async function upsertSeriesSeason(req, res) {
   }
 }
 
-export async function replaceSeriesEpisodeVideo(req, res) {
+export async function updateSeriesEpisode(req, res) {
   try {
     const { id, seasonNumber, episodeNumber } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -891,15 +891,45 @@ export async function replaceSeriesEpisodeVideo(req, res) {
       return res.status(400).json({ message: 'Valid seasonNumber and episodeNumber are required.' });
     }
 
-    const rawUrl =
-      req.body?.videoUrl ||
-      req.body?.videoQualities?.['1080p'] ||
-      req.body?.videoQualities?.['720p'] ||
-      req.body?.videoQualities?.['480p'];
-    const nextUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : null;
+    const body = req.body || {};
+    const hasTitle = Object.prototype.hasOwnProperty.call(body, 'title');
+    const hasThumbnailUrl = Object.prototype.hasOwnProperty.call(body, 'thumbnailUrl');
+    const hasVideoUrl =
+      Object.prototype.hasOwnProperty.call(body, 'videoUrl') ||
+      Object.prototype.hasOwnProperty.call(body, 'videoQualities');
 
-    if (!nextUrl) {
+    const nextTitle = typeof body.title === 'string' ? body.title.trim() : '';
+    if (hasTitle && !nextTitle) {
+      return res.status(400).json({ message: 'Episode title cannot be empty.' });
+    }
+
+    let nextThumb;
+    if (hasThumbnailUrl) {
+      if (body.thumbnailUrl === null) {
+        nextThumb = '';
+      } else if (typeof body.thumbnailUrl === 'string') {
+        nextThumb = body.thumbnailUrl.trim();
+      } else {
+        return res.status(400).json({ message: 'thumbnailUrl must be a valid URL string.' });
+      }
+    }
+
+    const rawVideoUrl =
+      body.videoUrl ||
+      body.videoQualities?.['1080p'] ||
+      body.videoQualities?.['720p'] ||
+      body.videoQualities?.['480p'];
+    const nextVideoUrl =
+      typeof rawVideoUrl === 'string' && rawVideoUrl.trim() ? rawVideoUrl.trim() : null;
+
+    if (hasVideoUrl && !nextVideoUrl) {
       return res.status(400).json({ message: 'A new episode videoUrl is required.' });
+    }
+
+    if (!hasTitle && !hasThumbnailUrl && !nextVideoUrl) {
+      return res.status(400).json({
+        message: 'Provide at least one field (title, thumbnailUrl, or videoUrl) to update.',
+      });
     }
 
     const series = await Movie.findById(id);
@@ -920,34 +950,79 @@ export async function replaceSeriesEpisodeVideo(req, res) {
       });
     }
 
-    const oldUrls = [
-      targetEpisode.videoUrl,
-      targetEpisode.videoQualities?.['1080p'],
-      targetEpisode.videoQualities?.['720p'],
-      targetEpisode.videoQualities?.['480p'],
-    ].filter((u) => u && u !== nextUrl);
+    const candidateOldUrls = [];
+    const updatedFields = [];
 
-    targetEpisode.videoUrl = nextUrl;
-    targetEpisode.videoQualities = {
-      '1080p': nextUrl,
-      '720p': null,
-      '480p': null,
-    };
+    if (hasTitle) {
+      targetEpisode.title = nextTitle;
+      updatedFields.push('title');
+    }
+
+    if (hasThumbnailUrl) {
+      if (targetEpisode.thumbnailUrl && targetEpisode.thumbnailUrl !== nextThumb) {
+        candidateOldUrls.push(targetEpisode.thumbnailUrl);
+      }
+      targetEpisode.thumbnailUrl = nextThumb;
+      updatedFields.push('thumbnail');
+    }
+
+    if (nextVideoUrl) {
+      candidateOldUrls.push(
+        targetEpisode.videoUrl,
+        targetEpisode.videoQualities?.['1080p'],
+        targetEpisode.videoQualities?.['720p'],
+        targetEpisode.videoQualities?.['480p']
+      );
+      targetEpisode.videoUrl = nextVideoUrl;
+      targetEpisode.videoQualities = {
+        '1080p': nextVideoUrl,
+        '720p': null,
+        '480p': null,
+      };
+      updatedFields.push('video');
+    }
 
     series.markModified('seasons');
     await series.save();
 
-    if (oldUrls.length > 0) {
-      await Promise.all([...new Set(oldUrls)].map((u) => deleteFileSafe(u)));
+    if (candidateOldUrls.length > 0) {
+      const stillReferenced = new Set(
+        [
+          series.posterPath,
+          series.backdropUrl,
+          series.videoUrl,
+          series.videoQualities?.['1080p'],
+          series.videoQualities?.['720p'],
+          series.videoQualities?.['480p'],
+          ...(series.seasons || []).flatMap((s) =>
+            (s.episodes || []).flatMap((ep) => [
+              ep.thumbnailUrl,
+              ep.videoUrl,
+              ep.videoQualities?.['1080p'],
+              ep.videoQualities?.['720p'],
+              ep.videoQualities?.['480p'],
+            ])
+          ),
+        ].filter(Boolean)
+      );
+
+      const obsoleteUrls = [...new Set(candidateOldUrls)].filter(
+        (u) => u && !stillReferenced.has(u)
+      );
+      if (obsoleteUrls.length > 0) {
+        await Promise.all(obsoleteUrls.map((u) => deleteFileSafe(u)));
+      }
     }
 
     return res.status(200).json({
-      message: `Replaced S${sNum} E${eNum} video for "${series.title}".`,
+      message: `Updated S${sNum} E${eNum} (${updatedFields.join(', ')}) for "${series.title}".`,
       movie: serializeAdminMovie(series),
       series: serializeAdminMovie(series),
     });
   } catch (err) {
-    console.error('Replace episode video error:', err);
-    return res.status(500).json({ message: 'Failed to replace episode video.' });
+    console.error('Update episode error:', err);
+    return res.status(500).json({ message: 'Failed to update episode.' });
   }
 }
+
+export { updateSeriesEpisode as replaceSeriesEpisodeVideo };
