@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { Film, Bookmark, X, SlidersHorizontal } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -8,6 +8,7 @@ import HeroBanner from '../components/HeroBanner';
 import MovieRow from '../components/MovieRow';
 import MovieCard from '../components/MovieCard';
 import MovieDetailModal from '../components/MovieDetailModal';
+import Footer from '../components/Footer';
 
 const VALID_TABS = new Set(['home', 'series', 'movies', 'mylist']);
 
@@ -446,25 +447,7 @@ export default function Home() {
         )}
       </main>
 
-      <footer className="border-t border-white/10 bg-black/50 py-8 px-4 sm:px-8">
-        <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
-          <div className="flex items-center gap-2">
-            <span className="font-display text-xl text-[#E50914] tracking-wider">STREAMFLIX</span>
-            <span>• MongoDB Movie Streaming Platform</span>
-          </div>
-          <div className="flex items-center gap-5">
-            <Link to="/login" className="hover:text-neutral-300 transition">
-              User Sign In
-            </Link>
-            <Link to="/signup" className="hover:text-neutral-300 transition">
-              Sign Up
-            </Link>
-            <Link to="/admin/login" className="hover:text-[#E50914] transition">
-              Admin Portal
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <Footer />
 
       {detailMovie && (
         <MovieDetailModal
