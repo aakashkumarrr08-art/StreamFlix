@@ -12,7 +12,7 @@ import MovieDetailModal from '../components/MovieDetailModal';
 const VALID_TABS = new Set(['home', 'series', 'movies', 'mylist']);
 
 export default function Home() {
-  const { isAuthenticated, myList, watchProgress, openAuthModal } = useAuth();
+  const { isAuthenticated, myList, watchProgress } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = VALID_TABS.has(searchParams.get('tab'))
@@ -153,10 +153,12 @@ export default function Home() {
   }, [movies, genres]);
 
   const myListMovies = useMemo(() => {
-    if (!isAuthenticated || myList.length === 0) return [];
-    const savedSet = new Set(myList);
-    return movies.filter((m) => savedSet.has(m._id));
-  }, [isAuthenticated, myList, movies]);
+    if (myList.length === 0) return [];
+    const orderMap = new Map(myList.map((id, idx) => [id, idx]));
+    return movies
+      .filter((m) => orderMap.has(m._id))
+      .sort((a, b) => orderMap.get(a._id) - orderMap.get(b._id));
+  }, [myList, movies]);
 
   const displayedGridMovies = activeTab === 'mylist' ? myListMovies : movies;
 
@@ -309,43 +311,13 @@ export default function Home() {
               />
             ))}
           </div>
-        ) : activeTab === 'mylist' && !isAuthenticated ? (
-          <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-16 text-center space-y-4">
-            <Bookmark className="w-12 h-12 text-[#E50914] mx-auto" />
-            <h2 className="text-2xl font-bold text-white">Sign In to View Your List</h2>
-            <p className="text-sm text-neutral-400 max-w-md mx-auto">
-              Save your favorite movies and series using the + button so you can jump back in anytime.
-            </p>
-            <div className="flex items-center justify-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() =>
-                  openAuthModal({
-                    mode: 'login',
-                    reason: 'Sign in to access your saved Watchlist.',
-                  })
-                }
-                className="bg-white hover:bg-neutral-200 text-black font-bold px-6 py-2.5 rounded-md transition cursor-pointer"
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  openAuthModal({
-                    mode: 'signup',
-                    reason: 'Create a free account to build your Watchlist.',
-                  })
-                }
-                className="bg-[#E50914] hover:bg-[#f40612] text-white font-bold px-6 py-2.5 rounded-md transition cursor-pointer"
-              >
-                Sign Up
-              </button>
-            </div>
-          </div>
         ) : displayedGridMovies.length === 0 ? (
           <div className="max-w-[1440px] mx-auto px-4 sm:px-8 py-16 text-center space-y-3">
-            <Film className="w-12 h-12 text-neutral-600 mx-auto" />
+            {activeTab === 'mylist' ? (
+              <Bookmark className="w-12 h-12 text-[#E50914] mx-auto" />
+            ) : (
+              <Film className="w-12 h-12 text-neutral-600 mx-auto" />
+            )}
             <h2 className="text-xl font-bold text-white">
               {activeTab === 'mylist'
                 ? 'Your List Is Empty'
@@ -355,7 +327,7 @@ export default function Home() {
             </h2>
             <p className="text-sm text-neutral-400">
               {activeTab === 'mylist'
-                ? 'Hover over any movie card and click the + button to add it to My List.'
+                ? 'Your list is empty. Add movies to watch later.'
                 : isFiltering
                 ? 'Try clearing your search or switching back to Home.'
                 : 'Movies published from the Admin Dashboard will appear here.'}

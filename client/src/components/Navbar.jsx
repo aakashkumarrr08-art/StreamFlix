@@ -78,21 +78,6 @@ export default function Navbar({
   }, []);
 
   const handleTabClick = (tabId) => {
-    if (tabId === 'mylist' && !isAuthenticated) {
-      openAuthModal({
-        mode: 'login',
-        reason: 'Sign in to view and manage your Watchlist.',
-        onSuccess: () => {
-          if (onTabChange && location.pathname === '/') {
-            onTabChange('mylist');
-          } else {
-            navigate('/?tab=mylist');
-          }
-        },
-      });
-      return;
-    }
-
     if (onTabChange && location.pathname === '/') {
       onTabChange(tabId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -144,7 +129,7 @@ export default function Navbar({
                 }`}
               >
                 {tab.label}
-                {tab.id === 'mylist' && isAuthenticated && myList.length > 0 && (
+                {tab.id === 'mylist' && myList.length > 0 && (
                   <span
                     className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full ${
                       isActive ? 'bg-[#E50914] text-white' : 'bg-white/20 text-white'
@@ -517,6 +502,15 @@ export default function Navbar({
                 }`}
               >
                 {tab.label}
+                {tab.id === 'mylist' && myList.length > 0 && (
+                  <span
+                    className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full ${
+                      isActive ? 'bg-[#E50914] text-white' : 'bg-white/20 text-white'
+                    }`}
+                  >
+                    {myList.length}
+                  </span>
+                )}
               </button>
             );
           })}

@@ -127,15 +127,6 @@ export default function MovieCard({
 
   const handleMyList = async (e) => {
     e.stopPropagation();
-    if (!isAuthenticated) {
-      setPreviewPos(null);
-      openAuthModal({
-        mode: 'login',
-        reason: 'Sign in to add titles to your Watchlist.',
-        onSuccess: () => toggleMyList(movie._id),
-      });
-      return;
-    }
     await toggleMyList(movie._id);
   };
 

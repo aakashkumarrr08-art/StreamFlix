@@ -130,17 +130,7 @@ export default function Watch() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!isAuthenticated) {
-                          openAuthModal({
-                            mode: 'login',
-                            reason: 'Sign in to add titles to your Watchlist.',
-                            onSuccess: () => toggleMyList(movie._id),
-                          });
-                          return;
-                        }
-                        toggleMyList(movie._id);
-                      }}
+                      onClick={() => toggleMyList(movie._id)}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
                         myList.includes(movie._id)
                           ? 'bg-white text-black border-white'

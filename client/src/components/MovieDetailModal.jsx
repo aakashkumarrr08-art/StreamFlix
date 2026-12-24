@@ -26,14 +26,6 @@ export default function MovieDetailModal({ movie, onClose }) {
     movie.languages?.length > 0 ? movie.languages.join(', ') : 'Hindi, English, Tamil, Telugu';
 
   const handleToggleMyList = async () => {
-    if (!isAuthenticated) {
-      openAuthModal({
-        mode: 'login',
-        reason: 'Sign in to add titles to your Watchlist.',
-        onSuccess: () => toggleMyList(movie._id),
-      });
-      return;
-    }
     await toggleMyList(movie._id);
   };
 
@@ -97,14 +89,25 @@ export default function MovieDetailModal({ movie, onClose }) {
               <button
                 type="button"
                 onClick={handleToggleMyList}
+                aria-label={inMyList ? 'Remove from My List' : 'Add to My List'}
                 title={inMyList ? 'Remove from My List' : 'Add to My List'}
-                className={`w-10 h-10 rounded-full border-2 flex items-center justify-center transition cursor-pointer ${
+                className={`inline-flex items-center gap-2 font-semibold px-4 sm:px-5 py-2 rounded-md border transition cursor-pointer ${
                   inMyList
-                    ? 'bg-white text-black border-white'
-                    : 'bg-black/50 border-white/50 hover:border-white text-white'
+                    ? 'bg-neutral-800/90 hover:bg-neutral-700 text-white border-white/50'
+                    : 'bg-white/15 hover:bg-white/25 text-white border-white/30'
                 }`}
               >
-                {inMyList ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                {inMyList ? (
+                  <>
+                    <Check className="w-4 h-4 text-[#E50914]" />
+                    <span>In My List</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4" />
+                    <span>My List</span>
+                  </>
+                )}
               </button>
 
               <button

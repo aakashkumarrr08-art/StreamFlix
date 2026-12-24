@@ -2,10 +2,23 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 import api, { TOKEN_STORAGE_KEY } from '../api/client';
 
 const AuthContext = createContext(null);
+const GUEST_MYLIST_STORAGE_KEY = 'streamflix_guest_mylist';
+
+function readGuestMyList() {
+  try {
+    const raw = localStorage.getItem(GUEST_MYLIST_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_STORAGE_KEY));
+  const [guestMyList, setGuestMyList] = useState(readGuestMyList);
   const [loading, setLoading] = useState(true);
   const [authModal, setAuthModal] = useState({
     open: false,
@@ -113,8 +126,25 @@ export function AuthProvider({ children }) {
   };
 
   const toggleMyList = useCallback(async (movieId) => {
-    if (!localStorage.getItem(TOKEN_STORAGE_KEY)) return null;
-    const { data } = await api.post(`/movies/${movieId}/mylist`);
+    const targetId = String(movieId || '');
+    if (!targetId) return null;
+
+    if (!localStorage.getItem(TOKEN_STORAGE_KEY)) {
+      const current = readGuestMyList();
+      const exists = current.includes(targetId);
+      const nextList = exists
+        ? current.filter((id) => id !== targetId)
+        : [targetId, ...current];
+      try {
+        localStorage.setItem(GUEST_MYLIST_STORAGE_KEY, JSON.stringify(nextList));
+      } catch {
+        // Ignore storage quota errors
+      }
+      setGuestMyList(nextList);
+      return { inMyList: !exists, myList: nextList };
+    }
+
+    const { data } = await api.post(`/movies/${targetId}/mylist`);
     setUser((prev) =>
       prev && localStorage.getItem(TOKEN_STORAGE_KEY)
         ? { ...prev, myList: data.myList || [] }
@@ -162,7 +192,7 @@ export function AuthProvider({ children }) {
         loading,
         isAuthenticated,
         isAdmin: Boolean(isAuthenticated && user.role === 'admin'),
-        myList: isAuthenticated ? user?.myList || [] : [],
+        myList: isAuthenticated ? user?.myList || [] : guestMyList,
         likedMovies: isAuthenticated ? user?.likedMovies || [] : [],
         watchProgress: isAuthenticated ? user?.watchProgress || [] : [],
         authModal,
